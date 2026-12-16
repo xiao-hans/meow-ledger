@@ -471,7 +471,7 @@ private fun SettingsHome(
     if (version < 0) onNotice("")
 }
 
-/** 消息推送。本复刻不接收厂商推送，也不申请通知权限，只保留入口。 */
+/** 消息推送。本复刻不接远程推送通道；账单提醒只在本机用通知发出，需要通知权限。 */
 @Composable
 private fun PushHome(
     account: AccountRepository,
@@ -483,7 +483,7 @@ private fun PushHome(
     BackHeader("消息推送", onBack)
     GlassCard {
         Text(
-            "本复刻不接收厂商推送，也不申请通知权限。账单提醒仍按本机的周期账记录生效。",
+            "本复刻不接收厂商推送；账单提醒只在本机用通知发出，需要通知权限。远程推送通道未接入。",
             color = palette.textSecondary,
             fontSize = 13.sp,
         )
