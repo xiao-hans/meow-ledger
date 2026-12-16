@@ -87,11 +87,13 @@ class WidgetRepository(private val db: MeowDatabase) {
     /** 新建或修改。修改不存在的组件返回 null。 */
     fun save(name: String, size: String, kind: String, id: String = ""): Widget_user? {
         val old = if (id.isEmpty()) null else get(id) ?: return null
+        // 先定下合法 kind，空名称再按它取名；否则非法 kind 会拿到兜底「小组件」。
+        val kindId = WIDGET_KINDS.firstOrNull { it.id == kind }?.id ?: WIDGET_KIND_MONTH
         val row = Widget_user(
             id = old?.id ?: "w${System.currentTimeMillis()}${Random.nextInt(1000, 9999)}",
-            name = name.ifBlank { WIDGET_KINDS.firstOrNull { it.id == kind }?.name ?: "小组件" },
+            name = name.ifBlank { WIDGET_KINDS.first { it.id == kindId }.name },
             size = WIDGET_SIZES.firstOrNull { it.id == size }?.id ?: WIDGET_SIZE_SMALL,
-            kind = WIDGET_KINDS.firstOrNull { it.id == kind }?.id ?: WIDGET_KIND_MONTH,
+            kind = kindId,
             create_time = old?.create_time ?: System.currentTimeMillis(),
         )
         db.widgetQueries.upsertWidget(row)
@@ -106,11 +108,12 @@ class WidgetRepository(private val db: MeowDatabase) {
     fun saveConfig(appWidgetId: Int, name: String, size: String, kind: String): Widget_user {
         val id = boundId(appWidgetId)
         val old = get(id)
+        val kindId = WIDGET_KINDS.firstOrNull { it.id == kind }?.id ?: WIDGET_KIND_MONTH
         val row = Widget_user(
             id = id,
-            name = name.ifBlank { WIDGET_KINDS.firstOrNull { it.id == kind }?.name ?: "小组件" },
+            name = name.ifBlank { WIDGET_KINDS.first { it.id == kindId }.name },
             size = WIDGET_SIZES.firstOrNull { it.id == size }?.id ?: WIDGET_SIZE_SMALL,
-            kind = WIDGET_KINDS.firstOrNull { it.id == kind }?.id ?: WIDGET_KIND_MONTH,
+            kind = kindId,
             create_time = old?.create_time ?: System.currentTimeMillis(),
         )
         db.widgetQueries.upsertWidget(row)

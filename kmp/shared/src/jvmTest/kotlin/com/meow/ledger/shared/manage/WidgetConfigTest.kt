@@ -61,6 +61,17 @@ class WidgetConfigTest {
     }
 
     @Test
+    fun illegalKindFallsBackToMonthName() {
+        val repo = repo()
+        val saved = repo.saveConfig(7, "", "bogus-size", "bogus-kind")
+        assertEquals(WIDGET_KIND_MONTH, saved.kind)
+        assertEquals(WIDGET_SIZE_SMALL, saved.size)
+        // 空名称按回退后的 kind 取名，不能落到兜底「小组件」。
+        assertEquals("本月收支", saved.name)
+        assertEquals("本月收支", repo.save("", WIDGET_SIZE_SMALL, "bogus-kind")?.name)
+    }
+
+    @Test
     fun countKindsAreNotFormattedAsMoney() {
         val repo = repo()
         // 无数据时也应是计数语义：账户 0、笔数 0，不能被当成 0 元展示。
