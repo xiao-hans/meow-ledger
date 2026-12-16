@@ -13,11 +13,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Switch
@@ -38,6 +36,7 @@ import com.meow.ledger.shared.auto.SOURCE_NOTIFICATION
 import com.meow.ledger.shared.auto.SOURCE_OCR
 import com.meow.ledger.shared.auto.sourceLabel
 import com.meow.ledger.ui.theme.LocalPalette
+import com.meow.ledger.ui.theme.NotebookRootColumn
 import com.meow.ledger.ui.theme.glassCard
 
 private data class CaptureRow(val source: String, val hint: String)
@@ -70,8 +69,9 @@ fun AutoHome(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
-    Column(
-        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 104.dp),
+    NotebookRootColumn(
+        modifier = modifier,
+        scrollable = true,
     ) {
         Row(
             Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 6.dp),

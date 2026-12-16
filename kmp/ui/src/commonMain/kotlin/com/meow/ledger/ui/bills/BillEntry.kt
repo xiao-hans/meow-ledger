@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,6 +20,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -33,6 +37,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.meow.ledger.shared.bills.TYPE_EXPENSE
@@ -58,19 +64,35 @@ fun BillEntry(
     onBack: () -> Unit,
     onSave: (Bill) -> Unit,
     existing: Bill? = null,
+    bookId: Long = 1L,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
     var type by rememberSaveable { mutableStateOf(existing?.type ?: TYPE_EXPENSE) }
     var money by rememberSaveable { mutableStateOf(existing?.let { centsToYuan(it.money) } ?: "") }
-    var cateId by rememberSaveable { mutableStateOf(existing?.member_cate_id ?: 1L) }
+    var expenseCategoryId by rememberSaveable { mutableStateOf(existing?.takeIf { it.type == TYPE_EXPENSE }?.member_cate_id ?: 1L) }
+    var incomeCategoryId by rememberSaveable { mutableStateOf(existing?.takeIf { it.type == TYPE_INCOME }?.member_cate_id ?: 101L) }
+    var transferCategoryId by rememberSaveable { mutableStateOf(existing?.takeIf { it.type == TYPE_TRANSFER }?.member_cate_id ?: 1L) }
     var desc by rememberSaveable { mutableStateOf(existing?.desc ?: "") }
     var notInBudget by rememberSaveable { mutableStateOf(existing?.not_in_budget == 1L) }
     var images by rememberSaveable { mutableStateOf(existing?.images ?: "") }
     var error by rememberSaveable { mutableStateOf("") }
 
     val visible = categories.filter { it.type == type || type == TYPE_TRANSFER }
+    val cateId = when (type) {
+        TYPE_INCOME -> incomeCategoryId
+        TYPE_TRANSFER -> transferCategoryId
+        else -> expenseCategoryId
+    }
     val selected = visible.firstOrNull { it.id == cateId } ?: visible.firstOrNull()
+
+    fun selectCategory(id: Long) {
+        when (type) {
+            TYPE_INCOME -> incomeCategoryId = id
+            TYPE_TRANSFER -> transferCategoryId = id
+            else -> expenseCategoryId = id
+        }
+    }
 
     Column(modifier.fillMaxSize()) {
         Row(
@@ -86,15 +108,37 @@ fun BillEntry(
             Text(if (existing == null) "记一笔" else "编辑账单", color = palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         }
 
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            TYPES.forEach { (value, label) ->
+                TypeChip(label, selected = value == type) {
+                    type = value
+                    error = ""
+                }
+            }
+        }
+
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                TYPES.forEach { (value, label) ->
-                    TypeChip(label, selected = value == type) {
-                        type = value
-                        // 支出默认餐饮，收入默认工资；转账沿用当前分类
-                        cateId = if (value == TYPE_INCOME) 101 else 1
+
+            Text(
+                "选择分类", color = palette.textSecondary, fontSize = 12.sp,
+                modifier = Modifier.padding(start = 2.dp, top = 16.dp, bottom = 8.dp),
+            )
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                visible.chunked(4).forEach { rowCategories ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        rowCategories.forEach { category ->
+                            CategoryTile(
+                                category = category,
+                                selected = category.id == selected?.id,
+                                modifier = Modifier.weight(1f),
+                            ) { selectCategory(category.id) }
+                        }
+                        repeat(4 - rowCategories.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -116,27 +160,12 @@ fun BillEntry(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         decorationBox = { inner ->
-                            if (money.isEmpty()) {
-                                Text("0.00", color = palette.textSecondary, fontSize = 28.sp)
-                            }
+                            if (money.isEmpty()) Text("0.00", color = palette.textSecondary, fontSize = 28.sp)
                             inner()
                         },
                     )
                 }
                 Text("收入记为正向金额，转账不参与收支统计", color = palette.textSecondary, fontSize = 12.sp)
-            }
-
-            Text(
-                "分类", color = palette.textSecondary, fontSize = 12.sp,
-                modifier = Modifier.padding(start = 2.dp, top = 18.dp, bottom = 8.dp),
-            )
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
-            ) {
-                visible.forEach { category ->
-                    TypeChip(category.title, selected = category.id == selected?.id) { cateId = category.id }
-                }
             }
 
             GlassPanel(
@@ -208,17 +237,17 @@ fun BillEntry(
                     return@ActionButton
                 }
                 error = ""
-                onSave(newBill(today, type, cents, category.id, desc, notInBudget, images, existing))
+                onSave(newBill(today, type, cents, category.id, desc, notInBudget, images, existing, bookId))
             }
         }
     }
 }
 
-private fun newBill(today: Long, type: Long, cents: Long, cateId: Long, desc: String, notInBudget: Boolean, images: String, existing: Bill?) = Bill(
+private fun newBill(today: Long, type: Long, cents: Long, cateId: Long, desc: String, notInBudget: Boolean, images: String, existing: Bill?, bookId: Long) = Bill(
     member_id = existing?.member_id ?: 0,
     client_id = existing?.client_id ?: "manual-$today-${kotlin.random.Random.nextLong()}",
     money = cents, refund_money = existing?.refund_money ?: 0, type = type, exchange = existing?.exchange ?: 0,
-    book_id = existing?.book_id ?: 1,
+    book_id = existing?.book_id ?: bookId,
     member_cate_id = cateId, currency = existing?.currency ?: "CNY", day = existing?.day ?: today, desc = desc.trim(),
     not_in_budget = if (notInBudget) 1 else 0, images = images.ifBlank { existing?.images ?: "" }, update_date = today,
     create_date = existing?.create_date ?: today, status = existing?.status ?: 0,
@@ -235,6 +264,39 @@ private fun newBill(today: Long, type: Long, cents: Long, cateId: Long, desc: St
 @Composable
 private fun TypeChip(label: String, selected: Boolean, onClick: () -> Unit) {
     GlassChip(label = label, selected = selected, onClick = onClick)
+}
+
+@Composable
+private fun CategoryTile(category: Category, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val tint = when (category.id.mod(4)) {
+        0 -> palette.mint
+        1 -> palette.printer
+        2 -> palette.sunny
+        else -> palette.rose
+    }
+    Column(
+        modifier.clip(RoundedCornerShape(14.dp))
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            Modifier.size(58.dp).clip(CircleShape).background(tint.copy(alpha = 0.18f))
+                .border(if (selected) 2.dp else 1.dp, if (selected) palette.brand else tint.copy(alpha = 0.18f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            CategoryIcon(category.id, category.title, Modifier.size(44.dp), category.icon.ifBlank { category.base_icon })
+        }
+        Text(
+            category.title, color = palette.textPrimary, fontSize = 11.sp, maxLines = 2,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 30.dp).clip(RoundedCornerShape(3.dp))
+                .background(if (selected) palette.searchBg else palette.paper)
+                .padding(horizontal = 2.dp, vertical = 6.dp),
+        )
+    }
 }
 
 @Composable

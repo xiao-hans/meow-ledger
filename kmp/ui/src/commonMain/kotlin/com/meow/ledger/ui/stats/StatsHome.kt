@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,10 +38,12 @@ import com.meow.ledger.shared.stats.StatsRangeError
 import com.meow.ledger.shared.stats.TrendPeriod
 import com.meow.ledger.shared.stats.parseStatsRange
 import com.meow.ledger.ui.home.formatYuan
+import com.meow.ledger.ui.home.LedgerScope
 import com.meow.ledger.ui.manage.Field
 import com.meow.ledger.ui.theme.GlassChip
 import com.meow.ledger.ui.auto.ActionButton
 import com.meow.ledger.ui.theme.LocalPalette
+import com.meow.ledger.ui.theme.NotebookRootColumn
 import com.meow.ledger.ui.theme.glassCard
 
 private val PERIODS = listOf("周" to TrendPeriod.WEEK, "月" to TrendPeriod.MONTH, "年" to TrendPeriod.YEAR)
@@ -63,14 +64,24 @@ fun StatsHome(
     onOpenReport: () -> Unit = {},
     customRange: StatsRange? = null,
     onCustomRange: (StatsRange?) -> Unit = {},
+    onAdd: () -> Unit = {},
+    books: List<Pair<Long, String>> = emptyList(),
+    selectedBookId: Long = 0L,
+    onSelectBook: (Long) -> Unit = {},
+    month: Int,
+    onMonthDelta: (Int) -> Unit,
+    onManageBooks: () -> Unit,
 ) {
     val palette = LocalPalette.current
     var fromText by rememberSaveable { mutableStateOf(customRange?.from?.toString() ?: "") }
     var toText by rememberSaveable { mutableStateOf(customRange?.to?.toString() ?: "") }
     var rangeError by rememberSaveable { mutableStateOf("") }
-    Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 120.dp),
+    var showRangeInput by rememberSaveable { mutableStateOf(customRange != null) }
+    var showRank by rememberSaveable { mutableStateOf(false) }
+    NotebookRootColumn(
+        scrollable = true,
     ) {
+        LedgerScope(books, selectedBookId, onSelectBook, month, onMonthDelta, onManageBooks)
         Row(
             Modifier
                 .fillMaxWidth()
@@ -79,40 +90,50 @@ fun StatsHome(
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             TYPES.forEach { (label, value) -> Chip(label, value == type) { onType(value) } }
-            PERIODS.forEach { (label, value) -> Chip(label, value == period) { onCustomRange(null); onPeriod(value) } }
+            PERIODS.forEach { (label, value) ->
+                Chip(label, customRange == null && value == period) {
+                    showRangeInput = false
+                    onCustomRange(null)
+                    onPeriod(value)
+                }
+            }
+            Chip("区间", showRangeInput || customRange != null) { showRangeInput = !showRangeInput }
         }
 
-        Column(
-            Modifier
-                .padding(start = 18.dp, end = 18.dp, top = 12.dp)
-                .card()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                if (customRange == null) "自定义区间：未启用（当前按${period.name}快捷周期）" else "当前区间：${customRange.from} — ${customRange.to}",
-                color = palette.textPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Field("开始日期 yyyyMMdd", fromText, { fromText = it.filter { c -> c.isDigit() }.take(8) }, "例如 20261101")
-            Field("结束日期 yyyyMMdd", toText, { toText = it.filter { c -> c.isDigit() }.take(8) }, "例如 20261130")
-            if (rangeError.isNotEmpty()) Text(rangeError, color = palette.danger, fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f)) {
-                    ActionButton("应用", true) {
-                        when (val result = parseStatsRange(fromText, toText)) {
-                            is StatsRange -> { rangeError = ""; onCustomRange(result) }
-                            is StatsRangeError -> rangeError = result.message
+        if (showRangeInput) {
+            Column(
+                Modifier
+                    .padding(start = 18.dp, end = 18.dp, top = 12.dp)
+                    .card()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    if (customRange == null) "自定义日期区间" else "当前区间：${customRange.from} — ${customRange.to}",
+                    color = palette.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Field("开始日期 yyyyMMdd", fromText, { fromText = it.filter { c -> c.isDigit() }.take(8) }, "例如 20261101")
+                Field("结束日期 yyyyMMdd", toText, { toText = it.filter { c -> c.isDigit() }.take(8) }, "例如 20261130")
+                if (rangeError.isNotEmpty()) Text(rangeError, color = palette.danger, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        ActionButton("应用", true) {
+                            when (val result = parseStatsRange(fromText, toText)) {
+                                is StatsRange -> { rangeError = ""; onCustomRange(result) }
+                                is StatsRangeError -> rangeError = result.message
+                            }
                         }
                     }
-                }
-                Box(Modifier.weight(1f)) {
-                    ActionButton("重置", true) {
-                        fromText = ""
-                        toText = ""
-                        rangeError = ""
-                        onCustomRange(null)
+                    Box(Modifier.weight(1f)) {
+                        ActionButton("重置", true) {
+                            fromText = ""
+                            toText = ""
+                            rangeError = ""
+                            showRangeInput = false
+                            onCustomRange(null)
+                        }
                     }
                 }
             }
@@ -120,27 +141,37 @@ fun StatsHome(
 
         SummaryCard(summary, Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp))
 
-        SectionTitle("分类占比")
-        if (summary.byCate.isEmpty()) {
-            EmptyHint("这段时间没有${if (type == TYPE_INCOME) "收入" else "支出"}，记一笔后这里会出报表")
-        } else {
-            Column(
-                Modifier
-                    .padding(horizontal = 18.dp)
-                    .card()
-                    .padding(vertical = 6.dp),
-            ) {
-                summary.byCate.forEach { share ->
-                    CategoryRow(share.name, share.cents, share.pct, type, Modifier.clickable { onOpenCate(share.id) })
-                }
-            }
+        Row(
+            Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Chip("趋势", !showRank) { showRank = false }
+            Chip("排行", showRank) { showRank = true }
         }
 
-        SectionTitle("趋势")
-        if (trend.all { it.expense == 0L && it.income == 0L }) {
-            EmptyHint("还没有足够的账单画出趋势")
+        if (showRank) {
+            SectionTitle("分类排行")
+            if (summary.byCate.isEmpty()) {
+                EmptyHint("这段时间没有${if (type == TYPE_INCOME) "收入" else "支出"}，记一笔后这里会出排行", onAdd)
+            } else {
+                Column(
+                    Modifier
+                        .padding(horizontal = 18.dp)
+                        .card()
+                        .padding(vertical = 6.dp),
+                ) {
+                    summary.byCate.forEach { share ->
+                        CategoryRow(share.name, share.cents, share.pct, type, Modifier.clickable { onOpenCate(share.id) })
+                    }
+                }
+            }
         } else {
-            TrendChart(trend, type, Modifier.padding(horizontal = 18.dp).card().padding(16.dp))
+            SectionTitle("趋势")
+            if (trend.all { it.expense == 0L && it.income == 0L }) {
+                EmptyHint("还没有账单，记一笔后这里会显示趋势", onAdd)
+            } else {
+                TrendChart(trend, type, Modifier.padding(horizontal = 18.dp).card().padding(16.dp))
+            }
         }
 
         SectionTitle("更多报表")
@@ -248,14 +279,14 @@ private fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun EmptyHint(text: String) {
-    Text(
-        text,
-        color = LocalPalette.current.textSecondary,
-        fontSize = 13.sp,
-        modifier = Modifier.padding(top = 12.dp, bottom = 8.dp).fillMaxWidth(),
-        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-    )
+private fun EmptyHint(text: String, onAdd: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp).card().padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(text, color = LocalPalette.current.textSecondary, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        ActionButton("记一笔", true, onAdd)
+    }
 }
 
 /** 内嵌在滚动内容里的统计卡片：与玻璃组件共用同一套填充 / 描边 / 投影 / sheen token。 */

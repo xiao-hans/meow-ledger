@@ -45,7 +45,6 @@ import com.meow.ledger.ui.theme.paletteOf
 interface EntryHost {
     fun permissions(): List<PermissionItem>
 
-    /** 申请进入账本前必须处理的基础权限；处理完由平台侧放行。 */
     fun requestBasePermissions()
 
     /** 逐项申请可选权限；用户可逐项拒绝，全部处理完由平台侧放行。 */
@@ -109,6 +108,10 @@ interface EntryHost {
      * 用户当场新建或改时间后不重排就要等下次启动才生效。
      */
     fun rescheduleReminders()
+
+    fun bookkeepingFeedback(sound: Boolean, haptics: Boolean) {}
+
+    fun updateSystemBars(dark: Boolean) {}
 
     /** 本机是否具备可用的指纹/面容解锁；false 时 UI 不展示入口，只留口令。 */
     fun biometricAvailable(): Boolean
@@ -186,6 +189,7 @@ fun EntryNavHost(
             if (host != null && !introDismissed && firstLaunch) {
                 PermissionGate(
                     items = host.permissions(),
+                    onSkip = host::markPermissionIntroSeen,
                     onRequestBase = host::requestBasePermissions,
                     onRequestFull = host::requestFullPermissions,
                     onOpenItem = host::requestPermission,
@@ -271,7 +275,7 @@ fun PermissionChecklist(
     }
 
     if (base.isNotEmpty()) {
-        Text("基础权限 · 进入前申请", color = LocalPalette.current.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text("提醒与票据", color = LocalPalette.current.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         base.forEach { PermissionRow(it) }
     }
     if (optional.isNotEmpty()) {
@@ -300,7 +304,7 @@ fun PermissionSettingsPage(onBack: () -> Unit) {
         Text("< 返回", color = palette.brand, modifier = Modifier.clickable(onClick = onBack))
         Text("权限与隐私", color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text(
-            "进入账本前需处理基础权限；自动记账等权限均为可选，每项都能拒绝，也可以以后用到对应功能时再开启。不开启可选权限不影响手工记账和全部免费功能。",
+            "手工记账无需授权。用到提醒、票据或自动记账时，再开启对应权限即可。",
             color = palette.textSecondary,
             fontSize = 13.sp,
         )
@@ -357,6 +361,7 @@ fun ContextPermissionDialog(
 @Composable
 private fun PermissionGate(
     items: List<PermissionItem>,
+    onSkip: () -> Unit,
     onRequestBase: () -> Unit,
     onRequestFull: () -> Unit,
     onOpenItem: (String) -> Unit,
@@ -369,12 +374,17 @@ private fun PermissionGate(
             .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("进入账本前", color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text("欢迎光临", color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text(
-            "分两类申请：基础权限处理完即进入账本；申请完全权限会再打开可选权限的系统设置，返回后即可使用，每项都能拒绝。本机不支持的项会写清原因。",
+            "手工记账无需授权。你可以先记一笔，稍后在「我的 → 权限与隐私」按需开启。",
             color = palette.textSecondary,
             fontSize = 13.sp,
         )
+        Button(
+            onClick = onSkip,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = palette.brand, contentColor = palette.cardBg),
+        ) { Text("直接进入账本") }
         PermissionChecklist(items, onOpenItem)
         Button(
             onClick = onRequestBase,

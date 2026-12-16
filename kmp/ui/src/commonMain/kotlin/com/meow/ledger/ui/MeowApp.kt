@@ -3,10 +3,12 @@ package com.meow.ledger.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +23,8 @@ import com.meow.ledger.shared.auto.CaptureResult
 import com.meow.ledger.shared.auto.DeepLinkTarget
 import com.meow.ledger.shared.auto.KEY_AUTO_BILL
 import com.meow.ledger.shared.auto.KEY_KEEP_ALIVE
+import com.meow.ledger.shared.auto.KEY_SOUND_EFFECTS
+import com.meow.ledger.shared.auto.KEY_HAPTIC_FEEDBACK
 import com.meow.ledger.shared.auto.KEY_PERMISSION_INTRO_SHOWN
 import com.meow.ledger.shared.auto.SOURCE_OCR
 import com.meow.ledger.shared.auto.SettingsStore
@@ -33,8 +37,7 @@ import com.meow.ledger.shared.bills.RefundRepository
 import com.meow.ledger.shared.bills.RefundTooLarge
 import com.meow.ledger.shared.bills.TYPE_EXPENSE
 import com.meow.ledger.shared.bills.clearLocalData
-import com.meow.ledger.shared.bills.seedCategoriesIfEmpty
-import com.meow.ledger.shared.bills.seedIfEmpty
+import com.meow.ledger.shared.bills.ensureLedgerDefaults
 import com.meow.ledger.shared.db.Rule
 import com.meow.ledger.shared.manage.AccountRepository
 import com.meow.ledger.shared.manage.AssetRepository
@@ -64,6 +67,8 @@ import com.meow.ledger.ui.bills.BillDetail
 import com.meow.ledger.ui.bills.BillEntry
 import com.meow.ledger.ui.home.BillsHome
 import com.meow.ledger.ui.home.Dock
+import com.meow.ledger.ui.home.NotebookBackdrop
+import com.meow.ledger.ui.home.WelcomeHome
 import com.meow.ledger.ui.manage.AccountPage
 import com.meow.ledger.ui.manage.AssetsPage
 import com.meow.ledger.ui.manage.BatchPage
@@ -82,6 +87,7 @@ import com.meow.ledger.ui.stats.StatsHome
 import com.meow.ledger.ui.stats.StatsPages
 import com.meow.ledger.ui.theme.LocalPalette
 import com.meow.ledger.ui.theme.MeowTheme
+import com.meow.ledger.ui.theme.isDarkTheme
 import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -96,6 +102,8 @@ fun MeowApp(
     // 主题状态提升到 MeowApp：入口页与主界面读同一个三态值，切换即时生效（§6.8）。
     // 清空本机数据后由 onTheme 把这里也拉回缺省值，避免界面与库里的设置脱节。
     var theme by rememberSaveable { mutableStateOf(settings.snapshot().theme) }
+    val darkTheme = isDarkTheme(theme)
+    SideEffect { entryHost?.updateSystemBars(darkTheme) }
     EntryNavHost(initialTarget = initialTarget, host = entryHost, theme = theme) { target ->
         MainApp(target = target, theme = theme, onTheme = { theme = it })
     }
@@ -112,11 +120,13 @@ private fun MainApp(
     val palette = LocalPalette.current
     val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
     val today = (now.year * 10000 + now.monthNumber * 100 + now.dayOfMonth).toLong()
-    seedIfEmpty(AppGraph.database, today)
-    seedCategoriesIfEmpty(AppGraph.database)
+    remember(AppGraph.database) { ensureLedgerDefaults(AppGraph.database) }
     val repository = BillsRepository(AppGraph.database, AppGraph.sync)
+    val bookRepository = BookRepository(AppGraph.database)
     var revision by remember { mutableIntStateOf(0) }
-    val view = remember(revision) { repository.month(now.year * 100 + now.monthNumber) }
+    var selectedBookId by rememberSaveable { mutableStateOf(bookRepository.defaultBookId()) }
+    var selectedMonth by rememberSaveable { mutableIntStateOf(now.year * 100 + now.monthNumber) }
+    val books = bookRepository.books().map { it.id to it.name }
     val categories = CategoryRepository(AppGraph.database).ofType(1) + CategoryRepository(AppGraph.database).ofType(2)
 
     // 深链把 tab / 子页预置好；返回后是同一个带 Dock 的主界面，不会卡在孤立页。
@@ -124,10 +134,10 @@ private fun MainApp(
         mutableIntStateOf(
             when (target.kind) {
                 DeepLinkTarget.Kind.BILL_EDIT -> 0
-                DeepLinkTarget.Kind.TICKET, DeepLinkTarget.Kind.CAPTURE, DeepLinkTarget.Kind.PENDING -> 2
+                DeepLinkTarget.Kind.TICKET, DeepLinkTarget.Kind.CAPTURE, DeepLinkTarget.Kind.PENDING -> 3
                 DeepLinkTarget.Kind.PAYMENT, DeepLinkTarget.Kind.WEBVIEW,
                 DeepLinkTarget.Kind.QQ_AUTH,
-                -> 3
+                -> 4
                 else -> 0
             },
         )
@@ -153,6 +163,8 @@ private fun MainApp(
     val auto = AutoRepository(AppGraph.database, AppGraph.sync)
     // 这些状态镜像 user_setting，开机与「清空本机数据」后都从同一份快照取值。
     val initial = remember { settings.snapshot() }
+    var soundEnabled by rememberSaveable { mutableStateOf(initial.soundEffects) }
+    var hapticsEnabled by rememberSaveable { mutableStateOf(initial.hapticFeedback) }
     var autoEnabled by rememberSaveable { mutableStateOf(initial.autoBill) }
     var keepAlive by rememberSaveable { mutableStateOf(initial.keepAlive) }
     var watchApps by rememberSaveable { mutableStateOf(initial.watchApps) }
@@ -179,6 +191,8 @@ private fun MainApp(
             },
         )
     }
+    var mineReturnTab by rememberSaveable { mutableIntStateOf(4) }
+    var mineShortcut by rememberSaveable { mutableStateOf("") }
     var captureSource by rememberSaveable { mutableStateOf("") }
     var captureMessage by rememberSaveable { mutableStateOf<String?>(null) }
     // 上下文引导不持久化「跳过」：本次会话里同一功能不重复弹，下次启动仍可提醒。
@@ -211,11 +225,12 @@ private fun MainApp(
      */
     fun clearAndReset() {
         val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
-        val today = (now.year * 10000 + now.monthNumber * 100 + now.dayOfMonth).toLong()
-        clearLocalData(AppGraph.database, today)
+        clearLocalData(AppGraph.database)
         // 清库会删掉 user_setting；刚清完不应又弹首次引导，但下次安装/卸载数据后仍按首次处理。
         settings.setFlag(KEY_PERMISSION_INTRO_SHOWN, true)
         val fresh = settings.snapshot()
+        soundEnabled = fresh.soundEffects
+        hapticsEnabled = fresh.hapticFeedback
         onTheme(fresh.theme)
         autoEnabled = fresh.autoBill
         keepAlive = fresh.keepAlive
@@ -223,7 +238,11 @@ private fun MainApp(
         lockPin = fresh.lockPin
         lockBiometric = fresh.lockBiometric
         unlocked = fresh.lockPin.isEmpty()
-        tab = 3
+        tab = 4
+        mineReturnTab = 4
+        mineShortcut = ""
+        selectedBookId = bookRepository.defaultBookId()
+        selectedMonth = now.year * 100 + now.monthNumber
         minePage = ""
         autoPage = ""
         statsPage = ""
@@ -242,6 +261,8 @@ private fun MainApp(
     LaunchedEffect(targetKey) {
         if (targetKey == appliedKey) return@LaunchedEffect
         appliedKey = targetKey
+        mineShortcut = ""
+        if (target.kind != DeepLinkTarget.Kind.MAIN && target.kind != DeepLinkTarget.Kind.PERMISSION) mineReturnTab = 4
         applyTarget(
             target,
             repository,
@@ -269,17 +290,43 @@ private fun MainApp(
             }
             return@MeowTheme
         }
-        // 系统返回键：二级页回上级，根页面才交给系统退出（交互纪律 §6.9）。
+        fun leaveMinePage() {
+            if (selectedBookId != 0L && books.none { it.first == selectedBookId }) {
+                selectedBookId = bookRepository.defaultBookId()
+            }
+            minePage = ""
+            tab = mineReturnTab
+            revision++
+        }
+        fun leaveStatsPage() {
+            statsPage = ""
+            if (mineShortcut == "report") {
+                mineShortcut = ""
+                tab = 4
+            }
+        }
+        fun leaveAutoPage() {
+            autoPage = ""
+            if (mineShortcut == "ocr") {
+                mineShortcut = ""
+                tab = 4
+            }
+        }
+
         BackButton(
             enabled = composing || editing || openBill != null ||
-                statsPage.isNotEmpty() || autoPage.isNotEmpty() || minePage.isNotEmpty(),
+                statsPage.isNotEmpty() || tab == 3 || minePage.isNotEmpty(),
             onBack = {
                 when {
                     composing || editing -> { composing = false; editing = false }
                     openBill != null -> { openBill = null; detailMessage = null }
-                    statsPage.isNotEmpty() -> statsPage = ""
-                    autoPage.isNotEmpty() -> autoPage = ""
-                    minePage.isNotEmpty() -> minePage = ""
+                    statsPage.isNotEmpty() -> leaveStatsPage()
+                    autoPage.isNotEmpty() -> leaveAutoPage()
+                    tab == 3 -> {
+                        tab = if (mineShortcut == "auto") 4 else 0
+                        mineShortcut = ""
+                    }
+                    minePage.isNotEmpty() -> leaveMinePage()
                 }
             },
         )
@@ -287,19 +334,24 @@ private fun MainApp(
             Modifier
                 .fillMaxSize()
                 .background(palette.appBg)
-                .statusBarsPadding(),
+                .statusBarsPadding().navigationBarsPadding(),
         ) {
             val opened = openBill?.let { repository.get(0, it) }
+            val rootPage = !composing && opened == null && minePage.isEmpty() && statsPage.isEmpty()
+            NotebookBackdrop(Modifier.fillMaxSize(), paper = !rootPage || tab !in listOf(0, 4), board = rootPage && tab in 1..2)
             if (composing || (editing && opened != null)) {
                 BillEntry(
                     today = today,
                     categories = categories,
                     existing = if (editing) opened else null,
+                    bookId = selectedBookId.takeIf { it != 0L } ?: bookRepository.defaultBookId(),
                     onBack = { composing = false; editing = false },
                     onSave = { bill ->
                         repository.saveWithBalance(bill)
+                        if (!editing) selectedMonth = (bill.day / 100).toInt()
                         revision++
                         AppGraph.permissionHost?.refreshWidgets()
+                        AppGraph.permissionHost?.bookkeepingFeedback(soundEnabled, hapticsEnabled)
                         if (editing) openBill = bill.client_id
                         composing = false
                         editing = false
@@ -340,25 +392,58 @@ private fun MainApp(
                     onRevokeRefund = { id -> refunds.remove(id); detailMessage = null; revision++ },
                 )
             } else {
+                val displayMonth = selectedMonth
+                val view = remember(revision, selectedBookId, displayMonth) { repository.month(displayMonth, selectedBookId) }
                 when (tab) {
-                    0 -> BillsHome(
-                        view.summary,
-                        view.groups,
+                    0 -> WelcomeHome(
+                        summary = view.summary,
+                        groups = view.groups,
+                        today = today,
+                        month = displayMonth,
+                        books = books,
+                        selectedBookId = selectedBookId,
+                        onSelectBook = { selectedBookId = it },
+                        onMonthDelta = { selectedMonth = shiftMonth(selectedMonth, it) },
+                        onManageBooks = { mineReturnTab = 0; tab = 4; minePage = "books" },
+                        pendingCount = auto.pending().size,
+                        onBills = { selectedMonth = displayMonth; tab = 1 },
+                        onAdd = { composing = true },
+                        onAuto = { tab = 3; autoPage = "" },
+                        onPending = { tab = 3; autoPage = "pending" },
+                        onOpenBill = { openBill = it; detailMessage = null },
+                    )
+                    1 -> BillsHome(
+                        summary = view.summary,
+                        groups = view.groups,
+                        month = selectedMonth,
+                        books = books,
+                        selectedBookId = selectedBookId,
+                        today = today,
+                        onSelectBook = { selectedBookId = it },
+                        onMonthDelta = { delta -> selectedMonth = shiftMonth(selectedMonth, delta) },
                         onAdd = { composing = true },
                         onOpen = { openBill = it; detailMessage = null },
                     )
-                    1 -> {
+                    2 -> {
                         val stats = StatsRepository(AppGraph.database)
-                        val span = statsCustomRange?.let { it.from to it.to } ?: periodSpan(statsPeriod, 12)
+                        val anchor = if (selectedMonth.toLong() == today / 100) today else selectedMonth * 100L + 1
+                        val span = statsCustomRange?.let { it.from to it.to } ?: periodSpan(statsPeriod, 1, anchor)
+                        val trendSpan = if (statsCustomRange == null) periodSpan(statsPeriod, 12, anchor) else span
                         val names = categories.associate { it.id to it.title }
-                        val month = today / 100
-                        val year = today / 10000
+                        val month = selectedMonth.toLong()
+                        val year = month / 100
                         if (statsPage.isNotEmpty()) {
                             val drill = TagDrill(AppGraph.database)
                             val inMonth = if (statsPage.startsWith("tag:")) {
-                                drill.billsOfTag(span.first, span.second, statsPage.substringAfter(':').toLongOrNull() ?: 0L, statsType)
+                                drill.billsOfTag(
+                                    span.first,
+                                    span.second,
+                                    statsPage.substringAfter(':').toLongOrNull() ?: 0L,
+                                    statsType,
+                                    selectedBookId,
+                                )
                             } else {
-                                stats.billsOfPeriod(span.first, span.second, statsType)
+                                stats.billsOfPeriod(span.first, span.second, statsType, selectedBookId)
                             }
                             StatsPages(
                                 page = statsPage,
@@ -369,20 +454,16 @@ private fun MainApp(
                                 bills = inMonth,
                                 refunds = RefundRepository(AppGraph.database).all(),
                                 tags = TagRepository(AppGraph.database).list(1),
-                                months = stats.monthsOfYear(year),
+                                months = stats.monthsOfYear(year, selectedBookId),
                                 onOpenPage = { statsPage = it },
                                 onOpenBill = { openBill = it; detailMessage = null },
                                 onType = { statsType = it },
-                                onBack = { statsPage = "" },
+                                onBack = { leaveStatsPage() },
                             )
                         } else {
                             StatsHome(
-                                summary = stats.summary(span.first, span.second, statsType, { id -> names[id] ?: "未分类" }),
-                                trend = if (statsCustomRange == null) {
-                                    stats.trend(statsPeriod)
-                                } else {
-                                    stats.trendOfRange(span.first, span.second, statsPeriod)
-                                },
+                                summary = stats.summary(span.first, span.second, statsType, { id -> names[id] ?: "未分类" }, selectedBookId),
+                                trend = stats.trendOfRange(trendSpan.first, trendSpan.second, statsPeriod, selectedBookId),
                                 type = statsType,
                                 period = statsPeriod,
                                 onType = { statsType = it },
@@ -393,10 +474,17 @@ private fun MainApp(
                                 onOpenReport = { statsPage = "report" },
                                 customRange = statsCustomRange,
                                 onCustomRange = { statsCustomRange = it },
+                                onAdd = { composing = true; editing = false },
+                                books = books,
+                                selectedBookId = selectedBookId,
+                                onSelectBook = { selectedBookId = it },
+                                month = selectedMonth,
+                                onMonthDelta = { selectedMonth = shiftMonth(selectedMonth, it) },
+                                onManageBooks = { mineReturnTab = 2; tab = 4; minePage = "books" },
                             )
                         }
                     }
-                    2 -> if (autoPage.isNotEmpty()) {
+                    3 -> if (autoPage.isNotEmpty()) {
                         AutoPages(
                             page = autoPage,
                             auto = auto,
@@ -409,7 +497,7 @@ private fun MainApp(
                             onCaptureMessage = { captureMessage = it },
                             onKeepAlive = { keepAlive = it },
                             onWatchApps = { watchApps = it },
-                            onBack = { autoPage = "" },
+                            onBack = { leaveAutoPage() },
                             onOpenPending = { autoPage = "pending" },
                         )
                     } else {
@@ -446,19 +534,51 @@ private fun MainApp(
                             onTheme,
                             ::clearAndReset,
                             { minePage = it },
-                            { minePage = "" },
+                            ::leaveMinePage,
                             { openBill = it },
                             paymentNotice,
                             if (target.kind == DeepLinkTarget.Kind.QQ_AUTH) target.url else "",
                         )
                     } else {
-                        MineHome(AccountRepository(AppGraph.database, AppGraph.sync).profile()) { minePage = it }
+                        MineHome(
+                            profile = AccountRepository(AppGraph.database, AppGraph.sync).profile(),
+                            recordedDays = remember(revision) {
+                                AppGraph.database.billQueries.selectAll().executeAsList().map { it.day }.distinct().size
+                            },
+                            soundEnabled = soundEnabled,
+                            hapticsEnabled = hapticsEnabled,
+                            onSoundChange = { enabled ->
+                                soundEnabled = enabled
+                                settings.setFlag(KEY_SOUND_EFFECTS, enabled)
+                                if (enabled) AppGraph.permissionHost?.bookkeepingFeedback(sound = true, haptics = false)
+                            },
+                            onHapticsChange = { enabled ->
+                                hapticsEnabled = enabled
+                                settings.setFlag(KEY_HAPTIC_FEEDBACK, enabled)
+                                if (enabled) AppGraph.permissionHost?.bookkeepingFeedback(sound = false, haptics = true)
+                            },
+                            onOpen = { page ->
+                                mineReturnTab = 4
+                                mineShortcut = page
+                                when (page) {
+                                    "auto" -> { tab = 3; autoPage = "" }
+                                    "ocr" -> { tab = 3; autoPage = "ocr" }
+                                    "report" -> { tab = 2; statsPage = "report" }
+                                    "reminder" -> minePage = "fixed"
+                                    else -> minePage = page
+                                }
+                            },
+                        )
                     }
                 }
-                if ((tab != 2 || autoPage.isEmpty()) && (tab != 3 || minePage.isEmpty())) Dock(
-                    selected = tab,
-                    onSelect = { tab = it },
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
+                if (rootPage && (tab != 3 || autoPage.isEmpty())) Dock(
+                    selected = when (tab) { 0 -> 0; 1 -> 1; 2 -> 3; 4 -> 4; else -> -1 },
+                    onSelect = { position ->
+                        mineShortcut = ""
+                        tab = when (position) { 0 -> 0; 1 -> 1; 3 -> 2; 4 -> 4; else -> tab }
+                    },
+                    onAdd = { composing = true },
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
         }
@@ -473,6 +593,11 @@ private fun MainApp(
             )
         }
     }
+}
+
+private fun shiftMonth(month: Int, offset: Int): Int {
+    val serial = month / 100 * 12 + month % 100 - 1 + offset
+    return (serial / 12 * 100 + serial % 12 + 1).coerceIn(197001, 299912)
 }
 
 /** 把深链目标落到状态机；冷启动与 onNewIntent 共用，避免两套不一致的跳转。 */
@@ -499,20 +624,20 @@ private fun applyTarget(
                 setOpenBill(target.clientId)
             }
         }
-        DeepLinkTarget.Kind.TICKET -> { setTab(2); setAutoPage("ocr") }
+        DeepLinkTarget.Kind.TICKET -> { setTab(3); setAutoPage("ocr") }
         // 截屏采集由平台侧服务拉起，App 内落到待确认队列，用户确认后才入账。
-        DeepLinkTarget.Kind.CAPTURE -> { setTab(2); setAutoPage("pending") }
+        DeepLinkTarget.Kind.CAPTURE -> { setTab(3); setAutoPage("pending") }
         // 截屏结果通知只回待确认队列，不再拉起授权。
-        DeepLinkTarget.Kind.PENDING -> { setTab(2); setAutoPage("pending") }
-        DeepLinkTarget.Kind.SCAN -> { setTab(3); setMinePage("book-join") }
+        DeepLinkTarget.Kind.PENDING -> { setTab(3); setAutoPage("pending") }
+        DeepLinkTarget.Kind.SCAN -> { setTab(4); setMinePage("book-join") }
         DeepLinkTarget.Kind.PAYMENT -> {
-            setTab(3)
+            setTab(4)
             setMinePage("")
             setPaymentNotice(paymentStatusOf(target.paymentResult))
         }
-        DeepLinkTarget.Kind.WEBVIEW -> { setTab(3); setMinePage("help") }
+        DeepLinkTarget.Kind.WEBVIEW -> { setTab(4); setMinePage("help") }
         // QQ 授权回调：落到登录页，原始串由 MinePages 交给 QqLoginPage 解析。
-        DeepLinkTarget.Kind.QQ_AUTH -> { setTab(3); setMinePage("qq-login") }
+        DeepLinkTarget.Kind.QQ_AUTH -> { setTab(4); setMinePage("qq-login") }
         DeepLinkTarget.Kind.PERMISSION, DeepLinkTarget.Kind.MAIN -> {
             setTab(0)
             setComposing(false)

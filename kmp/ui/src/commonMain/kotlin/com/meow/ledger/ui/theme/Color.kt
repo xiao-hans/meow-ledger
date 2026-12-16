@@ -4,8 +4,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 /**
- * 灯影配色，逐值移植自 dengY 的 Color.kt。
- * 深色不是浅色的反相，而是同一套语义重新取值：底色近黑带暖、卡片亮一档、文字反白。
  *
  * 【单一真相】玻璃质感（fill / fillStrong / darkFill / liquidTint / border / shadow /
  * chipFill / chipSelectedFill / dockHighlight / sheenAlpha）统一由 `Glass.kt` 的
@@ -25,6 +23,14 @@ data class PaletteScheme(
     val textSecondary: Color,
     val divider: Color,
     val danger: Color,
+    val mint: Color,
+    val printer: Color,
+    val sunny: Color,
+    val rose: Color,
+    val ink: Color,
+    val paper: Color,
+    val illustrationPaper: Color,
+    val illustrationInk: Color,
     /** 与本配色配套的玻璃方案，取值唯一来源为 `Glass.kt`。 */
     val glass: GlassScheme,
 ) {
@@ -38,29 +44,44 @@ data class PaletteScheme(
 }
 
 val LightPalette = PaletteScheme(
-    brand = Color(0xFF0C0C09),
-    brandSecondary = Color(0xFF312C85),
-    appBg = Color(0xFFF4F4F1),
-    cardBg = Color(0xFFFFFFFF),
-    searchBg = Color(0xFFEAEAE5),
-    textPrimary = Color(0xFF0C0C09),
-    textSecondary = Color(0xFF6E6E68),
-    divider = Color(0xFFE4E4DE),
-    danger = Color(0xFFDC2626),
+    brand = Color(0xFF12BFAE),
+    brandSecondary = Color(0xFFFF819F),
+    appBg = Color(0xFF3DCDB8),
+    cardBg = Color(0xFFFFFEFC),
+    searchBg = Color(0xFFE5F8F3),
+    textPrimary = Color(0xFF202824),
+    textSecondary = Color(0xFF557774),
+    divider = Color(0xFFC9E1DC),
+    danger = Color(0xFFD7444C),
+    mint = Color(0xFF39D2BE),
+    printer = Color(0xFF3295A6),
+    sunny = Color(0xFFFFE16C),
+    rose = Color(0xFFFF819F),
+    ink = Color(0xFF203A39),
+    paper = Color(0xFFFFFEFC),
+    illustrationPaper = Color(0xFFFFFEFC),
+    illustrationInk = Color(0xFF203A39),
     glass = LightGlass,
 )
 
 val DarkPalette = PaletteScheme(
-    brand = Color(0xFFEDEDE8),
-    brandSecondary = Color(0xFF8F8AD6),
-    appBg = Color(0xFF111114),
-    cardBg = Color(0xFF1C1C20),
-    searchBg = Color(0xFF2A2A2F),
-    textPrimary = Color(0xFFF2F2EE),
-    // 0xFFB6B6AD 在玻璃卡上约 4.4:1，比 0xFF9B9B93 的 2.5:1 可读。
-    textSecondary = Color(0xFFB6B6AD),
-    divider = Color(0xFF2E2E33),
-    danger = Color(0xFFE15555),
+    brand = Color(0xFF57C9BB),
+    brandSecondary = Color(0xFFF19AB0),
+    appBg = Color(0xFF142B29),
+    cardBg = Color(0xFF203936),
+    searchBg = Color(0xFF2A4642),
+    textPrimary = Color(0xFFF5F5E9),
+    textSecondary = Color(0xFFB6D0CA),
+    divider = Color(0xFF365753),
+    danger = Color(0xFFFF7B7E),
+    mint = Color(0xFF12564F),
+    printer = Color(0xFF63C4D1),
+    sunny = Color(0xFFE9BC60),
+    rose = Color(0xFFF692AA),
+    ink = Color(0xFFF5F5E9),
+    paper = Color(0xFF203936),
+    illustrationPaper = Color(0xFFFFFEFC),
+    illustrationInk = Color(0xFF203A39),
     glass = DarkGlass,
 )
 

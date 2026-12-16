@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.sp
  * 保证预览 / 测试里没有主题上下文时也有确定的缺省值 [DefaultTypography]）。
  */
 data class AppTypographyScheme(
+    val homeDisplay: TextStyle,
     /** 品牌字「喵啊记账」，20/27 Bold。 */
     val titleLarge: TextStyle,
     /** 页面标题，18/24 Bold。 */
@@ -41,6 +42,7 @@ private fun textStyle(size: Int, line: Int, weight: FontWeight = FontWeight.Norm
     TextStyle(fontSize = size.sp, lineHeight = line.sp, fontWeight = weight)
 
 val DefaultTypography = AppTypographyScheme(
+    homeDisplay = textStyle(30, 40, FontWeight.Bold),
     titleLarge = textStyle(20, 27, FontWeight.Bold),
     titleMedium = textStyle(18, 24, FontWeight.Bold),
     titleSmall = textStyle(17, 23, FontWeight.Bold),
@@ -59,6 +61,7 @@ val LocalTypography = staticCompositionLocalOf { DefaultTypography }
 
 /** 兼容层：@Composable getter 读 CompositionLocal，调用点零改动。 */
 object AppTypography {
+    val homeDisplay: TextStyle @Composable get() = LocalTypography.current.homeDisplay
     val titleLarge: TextStyle @Composable get() = LocalTypography.current.titleLarge
     val titleMedium: TextStyle @Composable get() = LocalTypography.current.titleMedium
     val titleSmall: TextStyle @Composable get() = LocalTypography.current.titleSmall

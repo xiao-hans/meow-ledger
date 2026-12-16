@@ -52,29 +52,29 @@ data class GlassScheme(
 )
 
 val LightGlass = GlassScheme(
-    fill = Color(0x99FFFFFF),
-    fillStrong = Color(0xC7FFFFFF),
+    fill = Color(0xD9FFFCF4),
+    fillStrong = Color(0xF2FFFCF4),
     darkFill = Color(0x73000000),
     liquidTint = Color(0x66FFFFFF),
-    border = Color(0x240C0C09),
-    shadow = Color(0x1A0C0C09),
-    chipFill = Color(0x5CFFFFFF),
-    chipSelectedFill = Color(0xCCFFFFFF),
-    dockHighlight = Color(0xD9FFFFFF),
-    sheenAlpha = 0.30f,
+    border = Color(0x332E746D),
+    shadow = Color(0x1A205B56),
+    chipFill = Color(0x8FFFFFFF),
+    chipSelectedFill = Color(0xF2FFFFFF),
+    dockHighlight = Color(0xFFFFFFFF),
+    sheenAlpha = 0.18f,
 )
 
 val DarkGlass = GlassScheme(
-    fill = Color(0x1CFFFFFF),
-    fillStrong = Color(0x3DFFFFFF),
+    fill = Color(0x332D625C),
+    fillStrong = Color(0x663D7770),
     darkFill = Color(0x73000000),
     liquidTint = Color(0x1CFFFFFF),
-    border = Color(0x3DFFFFFF),
+    border = Color(0x4D9AD3C9),
     shadow = Color(0x66000000),
-    chipFill = Color(0x2EFFFFFF),
-    chipSelectedFill = Color(0x52FFFFFF),
-    dockHighlight = Color(0x3DFFFFFF),
-    sheenAlpha = 0.06f,
+    chipFill = Color(0x332D625C),
+    chipSelectedFill = Color(0x6657C9BB),
+    dockHighlight = Color(0x664F827B),
+    sheenAlpha = 0.08f,
 )
 
 /** 当前主题的玻璃方案，由 `AppTheme.kt` 的 [MeowTheme] 注入（内部用 `glassOf(theme)`）。 */
