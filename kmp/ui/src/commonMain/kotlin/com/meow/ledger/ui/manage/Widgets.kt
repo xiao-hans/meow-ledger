@@ -25,6 +25,7 @@ import com.meow.ledger.shared.manage.WIDGET_ROW_BUDGET
 import com.meow.ledger.shared.manage.WIDGET_ROW_PLAN
 import com.meow.ledger.shared.manage.WIDGET_ROW_REFUND
 import com.meow.ledger.shared.manage.WIDGET_KINDS
+import com.meow.ledger.ui.theme.DangerConfirmDialog
 import com.meow.ledger.shared.manage.WIDGET_SIZE_SMALL
 import com.meow.ledger.shared.manage.WIDGET_SIZES
 import com.meow.ledger.shared.manage.WidgetRepository
@@ -100,7 +101,9 @@ private fun WidgetList(
             Text(notice, color = palette.textSecondary, fontSize = 12.sp)
         }
         if (rows.isEmpty()) {
-            Empty("还没有组件", "选一个尺寸，看看它在桌面上的样子")
+            Empty("还没有组件", "选一个尺寸，看看它在桌面上的样子", "添加到桌面") {
+                notice = onPin(WIDGET_KIND_MONTH, WIDGET_SIZE_SMALL)
+            }
         }
         rows.forEach { row ->
             GlassCard(onClick = { onOpen("widget:${row.id}") }) {
@@ -138,10 +141,16 @@ private fun WidgetEdit(repo: WidgetRepository, month: Long, existing: Widget_use
         }
         if (existing != null) {
             if (confirming) {
-                ConfirmBar("移除这个组件？只删掉预览，账单不受影响。", { confirming = false }, {
-                    repo.delete(existing.id)
-                    onBack()
-                }, "移除")
+                DangerConfirmDialog(
+                    title = "移除组件",
+                    message = "移除后桌面上的组件会消失，数据不受影响。",
+                    confirmLabel = "移除",
+                    onConfirm = {
+                        repo.delete(existing.id)
+                        onBack()
+                    },
+                    onDismiss = { confirming = false },
+                )
             } else {
                 ActionButton("移除", true) { confirming = true }
             }

@@ -17,6 +17,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -32,10 +34,17 @@ import com.meow.ledger.shared.manage.DEFAULT_ASSET_ID
 import com.meow.ledger.ui.AppGraph
 import com.meow.ledger.ui.auto.ActionButton
 import com.meow.ledger.ui.auto.BackHeader
+import com.meow.ledger.ui.theme.DangerConfirmDialog
 import com.meow.ledger.ui.theme.LocalPalette
 import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+
+/** `Long?` 没有默认 Saver；用 -1 代表未选中。 */
+private val nullableLongSaver: Saver<Long?, Long> = Saver(
+    save = { it ?: -1L },
+    restore = { it.takeIf { value -> value >= 0L } },
+)
 
 /** 资产页：assets / asset-new / asset-edit:<id> / asset-flow:<id> / asset-hidden / asset-transfer。 */
 @Composable
@@ -99,13 +108,14 @@ private fun AssetForm(repository: AssetRepository, id: Long?, onBack: () -> Unit
     val existing = remember(id) { id?.let(repository::one) }
     if (id != null && existing == null) { Missing("账户不存在", onBack); return }
     val types = remember { repository.types() }
-    var typeId by remember { mutableStateOf(existing?.type_id ?: types.firstOrNull()?.id ?: 1L) }
-    var name by remember { mutableStateOf(existing?.name ?: "") }
-    var balance by remember { mutableStateOf(existing?.let { centsToYuan(it.balance_cents) } ?: "") }
-    var credit by remember { mutableStateOf(existing?.takeIf { it.credit_line > 0 }?.let { centsToYuan(it.credit_line) } ?: "") }
-    var statement by remember { mutableStateOf(existing?.statement_date?.takeIf { it > 0 }?.toString() ?: "") }
-    var repayment by remember { mutableStateOf(existing?.repayment_date?.takeIf { it > 0 }?.toString() ?: "") }
-    var inTotal by remember { mutableStateOf(existing?.is_total_assets != 0L) }
+    // 表单草稿要在进程重建后还在（§6.2）；这些字段都是 Long/String/Boolean，有默认 Saver。
+    var typeId by rememberSaveable { mutableStateOf(existing?.type_id ?: types.firstOrNull()?.id ?: 1L) }
+    var name by rememberSaveable { mutableStateOf(existing?.name ?: "") }
+    var balance by rememberSaveable { mutableStateOf(existing?.let { centsToYuan(it.balance_cents) } ?: "") }
+    var credit by rememberSaveable { mutableStateOf(existing?.takeIf { it.credit_line > 0 }?.let { centsToYuan(it.credit_line) } ?: "") }
+    var statement by rememberSaveable { mutableStateOf(existing?.statement_date?.takeIf { it > 0 }?.toString() ?: "") }
+    var repayment by rememberSaveable { mutableStateOf(existing?.repayment_date?.takeIf { it > 0 }?.toString() ?: "") }
+    var inTotal by rememberSaveable { mutableStateOf(existing?.is_total_assets != 0L) }
     var confirm by remember { mutableStateOf(false) }
     val type = types.firstOrNull { it.id == typeId }
     val creditCard = type?.key == "credit"
@@ -145,9 +155,15 @@ private fun AssetForm(repository: AssetRepository, id: Long?, onBack: () -> Unit
     if (existing != null) {
         ActionButton("隐藏账户", true) { repository.setVisible(existing.id, false); onNotice("已隐藏，可以恢复"); onBack() }
         if (existing.id == DEFAULT_ASSET_ID) Text("现金是默认账户，不能删除。", color = palette.textSecondary)
-        else if (confirm) ConfirmBar("删除账户「${existing.name}」？已记的账单仍保留。", { confirm = false }, {
-            if (repository.delete(existing.id)) onBack() else onNotice("默认账户不能删除")
-        }, "删除")
+        else if (confirm) DangerConfirmDialog(
+            title = "删除账户「${existing.name}」",
+            message = "该账户下的账单会保留，余额统计不再计入。",
+            confirmLabel = "删除",
+            onConfirm = {
+                if (repository.delete(existing.id)) onBack() else onNotice("默认账户不能删除")
+            },
+            onDismiss = { confirm = false },
+        )
         else ActionButton("删除账户", true) { confirm = true }
     }
 }
@@ -157,7 +173,7 @@ private fun HiddenAssets(repository: AssetRepository, onBack: () -> Unit, onNoti
     var version by remember { mutableStateOf(0) }
     val hidden = remember(version) { repository.all().filter { it.status == 0L } }
     BackHeader("已隐藏账户", onBack)
-    if (hidden.isEmpty()) Empty("没有隐藏的账户", "在账户编辑页隐藏后会出现在这里")
+    if (hidden.isEmpty()) Empty("没有隐藏的账户", "在账户编辑页隐藏后会出现在这里", "回到账户列表", onBack)
     hidden.forEach { asset ->
         GlassCard {
             Text(asset.name, color = LocalPalette.current.textPrimary)
@@ -226,10 +242,10 @@ private fun TransferPage(
 ) {
     val palette = LocalPalette.current
     val assets = remember { repository.visible() }
-    var fromId by remember { mutableStateOf(assets.firstOrNull()?.id) }
-    var toId by remember { mutableStateOf(assets.drop(1).firstOrNull()?.id ?: assets.firstOrNull()?.id) }
-    var money by remember { mutableStateOf("") }
-    var desc by remember { mutableStateOf("") }
+    var fromId by rememberSaveable(stateSaver = nullableLongSaver) { mutableStateOf(assets.firstOrNull()?.id) }
+    var toId by rememberSaveable(stateSaver = nullableLongSaver) { mutableStateOf(assets.drop(1).firstOrNull()?.id ?: assets.firstOrNull()?.id) }
+    var money by rememberSaveable { mutableStateOf("") }
+    var desc by rememberSaveable { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
 
     BackHeader("调拨", onBack)

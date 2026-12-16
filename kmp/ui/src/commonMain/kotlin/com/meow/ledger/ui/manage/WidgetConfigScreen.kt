@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -52,10 +53,11 @@ fun WidgetConfigScreen(
         val store = SettingsStore(AppGraph.database)
         store.text(KEY_WIDGET_PIN_KIND) to store.text(KEY_WIDGET_PIN_SIZE)
     }
-    var kind by remember {
+    // 选中的种类/尺寸在进程重建后保留（§6.2）；String 有默认 Saver。
+    var kind by rememberSaveable {
         mutableStateOf(existing?.kind ?: pinned.first.ifBlank { WIDGET_KIND_MONTH })
     }
-    var size by remember {
+    var size by rememberSaveable {
         mutableStateOf(existing?.size ?: pinned.second.ifBlank { WIDGET_SIZE_SMALL })
     }
     MeowTheme(SettingsStore(AppGraph.database).text(KEY_THEME, THEME_SYSTEM)) {
