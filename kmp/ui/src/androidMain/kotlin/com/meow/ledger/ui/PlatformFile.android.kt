@@ -10,6 +10,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.foundation.background
@@ -106,15 +107,20 @@ private fun queryName(context: Context, uri: Uri): String {
 actual fun shareTextFile(name: String, content: String): Boolean = try {
     val file = File(fileShareDir(), name)
     file.writeText(content, Charsets.UTF_8)
+    // Android 7+ 的 StrictMode 禁止 file:// 离开本进程；分享走 FileProvider 授权读。
+    val uri = FileProvider.getUriForFile(
+        AndroidHost.appContext,
+        "${AndroidHost.appContext.packageName}.fileprovider",
+        file,
+    )
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_SUBJECT, name)
-        putExtra(Intent.EXTRA_STREAM, Uri.fromFile(file))
+        putExtra(Intent.EXTRA_STREAM, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     val chooser = Intent.createChooser(intent, "分享 " + name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    AndroidHost.appContext.startActivity(chooser)
-    true
+    runCatching { AndroidHost.appContext.startActivity(chooser) }.isSuccess
 } catch (_: Exception) {
     false
 }

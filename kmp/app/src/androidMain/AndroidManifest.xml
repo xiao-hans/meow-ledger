@@ -44,6 +44,17 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MeowLedger">
 
+        <!-- 分享导出文件：cacheDir/share 走 FileProvider，Android 7+ 不允许 file:// Intent。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- 桌面组件配置：系统添加组件时拉起，选种类后返回 appWidgetId。 -->
         <activity
             android:name=".WidgetConfigActivity"
