@@ -39,7 +39,7 @@ class BookRepository(private val db: MeowDatabase) {
 
     fun members(bookId: Long): List<Member_book> = db.memberQueries.selectMembers(bookId).executeAsList()
 
-    /** 没有账本时补一本默认账本，保证示例账单的 book_id = 1 有归属。 */
+    /** 没有账本时补一本默认账本，保证新账单始终有本地归属。 */
     fun ensureDefault() {
         if (book(DEFAULT_BOOK_ID) != null) return
         create(id = DEFAULT_BOOK_ID, name = "日常账本", iconId = 1, monthStartDate = 1)

@@ -16,6 +16,8 @@ const val KEY_OCR = "screenshot_ocr"
 const val KEY_AUTO_CONFIRM = "auto_confirm"
 const val KEY_WATCH_APPS = "auto_watch_apps"
 const val KEY_KEEP_ALIVE = "keep_alive"
+const val KEY_SOUND_EFFECTS = "sound_effects"
+const val KEY_HAPTIC_FEEDBACK = "haptic_feedback"
 
 /** 外观三态：跟随系统 / 浅色 / 深色。对齐灯影 `ThemeMode`。 */
 const val KEY_THEME = "theme_mode"
@@ -125,6 +127,8 @@ data class SettingsSnapshot(
     val watchApps: Set<String>,
     val lockPin: String,
     val lockBiometric: Boolean = true,
+    val soundEffects: Boolean = true,
+    val hapticFeedback: Boolean = true,
 )
 
 /** 从库里读一份当前快照；设置行不存在的项由 SettingsStore 回退到缺省值。 */
@@ -135,4 +139,6 @@ fun SettingsStore.snapshot(): SettingsSnapshot = SettingsSnapshot(
     watchApps = watchApps(),
     lockPin = text(KEY_APP_LOCK),
     lockBiometric = flag(KEY_LOCK_BIOMETRIC, true),
+    soundEffects = flag(KEY_SOUND_EFFECTS, true),
+    hapticFeedback = flag(KEY_HAPTIC_FEEDBACK, true),
 )

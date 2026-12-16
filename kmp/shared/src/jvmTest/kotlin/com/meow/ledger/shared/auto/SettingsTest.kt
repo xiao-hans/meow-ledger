@@ -83,7 +83,10 @@ class SettingsTest {
 
     @Test
     fun snapshotReflectsStoredUiState() {
-        val store = store()
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        MeowDatabase.Schema.create(driver)
+        val database = MeowDatabase(driver)
+        val store = SettingsStore(database)
         // 空库：全部落到缺省值。
         val defaults = store.snapshot()
         assertEquals(THEME_SYSTEM, defaults.theme)
@@ -92,6 +95,8 @@ class SettingsTest {
         assertEquals(DEFAULT_WATCH_APPS.toSet(), defaults.watchApps)
         assertEquals("", defaults.lockPin)
         assertTrue(defaults.lockBiometric)
+        assertTrue(defaults.soundEffects)
+        assertTrue(defaults.hapticFeedback)
 
         // 写入后：每一项都从库里读出来，界面重置就照这份快照走。
         store.setText(KEY_THEME, THEME_DARK)
@@ -100,12 +105,16 @@ class SettingsTest {
         store.setWatchApps(setOf("com.tencent.mm"))
         store.setText(KEY_APP_LOCK, "2580")
         store.setFlag(KEY_LOCK_BIOMETRIC, false)
-        val changed = store.snapshot()
+        store.setFlag(KEY_SOUND_EFFECTS, false)
+        store.setFlag(KEY_HAPTIC_FEEDBACK, false)
+        val changed = SettingsStore(database).snapshot()
         assertEquals(THEME_DARK, changed.theme)
         assertTrue(changed.autoBill)
         assertTrue(changed.keepAlive)
         assertEquals(setOf("com.tencent.mm"), changed.watchApps)
         assertEquals("2580", changed.lockPin)
         assertFalse(changed.lockBiometric)
+        assertFalse(changed.soundEffects)
+        assertFalse(changed.hapticFeedback)
     }
 }

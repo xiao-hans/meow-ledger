@@ -5,7 +5,9 @@ import com.meow.ledger.shared.auto.AutoRepository
 import com.meow.ledger.shared.auto.DEFAULT_WATCH_APPS
 import com.meow.ledger.shared.auto.KEY_APP_LOCK
 import com.meow.ledger.shared.auto.KEY_AUTO_BILL
+import com.meow.ledger.shared.auto.KEY_HAPTIC_FEEDBACK
 import com.meow.ledger.shared.auto.KEY_KEEP_ALIVE
+import com.meow.ledger.shared.auto.KEY_SOUND_EFFECTS
 import com.meow.ledger.shared.auto.KEY_THEME
 import com.meow.ledger.shared.auto.SettingsStore
 import com.meow.ledger.shared.auto.THEME_DARK
@@ -36,11 +38,9 @@ class ClearLocalDataTest {
     }
 
     private fun populate(db: MeowDatabase) {
-        seedIfEmpty(db, today)
-        seedCategoriesIfEmpty(db)
-        BookRepository(db).ensureDefault()
+        ensureLedgerDefaults(db)
+        BillsRepository(db).save(sampleBill(today))
         BookRepository(db).create("旅行账本", 4, 1)
-        AssetRepository(db).ensureDefault()
         BudgetRepository(db).save(202611, 100000, remind = false, remindRate = 0)
         BudgetRepository(db).saveCategory(202611, 9, 30000)
         CatalogSeed(db).addCustomCategoryAndTag()
@@ -50,6 +50,8 @@ class ClearLocalDataTest {
         settings.setText(KEY_THEME, THEME_DARK)
         settings.setFlag(KEY_AUTO_BILL, true)
         settings.setFlag(KEY_KEEP_ALIVE, true)
+        settings.setFlag(KEY_SOUND_EFFECTS, false)
+        settings.setFlag(KEY_HAPTIC_FEEDBACK, false)
         settings.setWatchApps(setOf("com.tencent.mm"))
         settings.setText(KEY_APP_LOCK, "2580")
     }
@@ -59,15 +61,13 @@ class ClearLocalDataTest {
         val db = setup()
         populate(db)
         // 清空前确实有用户数据。
-        assertTrue(db.billQueries.selectAll().executeAsList().size >= 4)
+        assertEquals(1, db.billQueries.selectAll().executeAsList().size)
         assertEquals(2, BookRepository(db).books().size)
         assertFalse(SettingsStore(db).text(KEY_THEME).isEmpty())
         assertEquals(1, AutoRepository(db).pending().size)
 
-        clearLocalData(db, today)
-
-        // 账单只剩重建的示例账单，账本/资产/分类恢复为内置默认值。
-        assertEquals(4, db.billQueries.selectAll().executeAsList().size)
+        clearLocalData(db)
+        assertEquals(0, db.billQueries.selectAll().executeAsList().size)
         assertEquals(1, BookRepository(db).books().size)
         assertEquals(1, db.memberQueries.selectMembers(1).executeAsList().size)
         assertEquals(1, db.assetQueries.selectAll().executeAsList().size)
@@ -99,8 +99,10 @@ class ClearLocalDataTest {
         assertTrue(before.keepAlive)
         assertEquals(setOf("com.tencent.mm"), before.watchApps)
         assertEquals("2580", before.lockPin)
+        assertFalse(before.soundEffects)
+        assertFalse(before.hapticFeedback)
 
-        clearLocalData(db, today)
+        clearLocalData(db)
 
         val after = SettingsStore(db).snapshot()
         assertEquals(THEME_SYSTEM, after.theme)
@@ -108,22 +110,24 @@ class ClearLocalDataTest {
         assertFalse(after.keepAlive)
         assertEquals(DEFAULT_WATCH_APPS.toSet(), after.watchApps)
         assertEquals("", after.lockPin)
+        assertTrue(after.soundEffects)
+        assertTrue(after.hapticFeedback)
     }
 
     @Test
     fun canBeCalledRepeatedlyAndRepopulateAfterClear() {
         val db = setup()
         populate(db)
-        clearLocalData(db, today)
-        clearLocalData(db, today)
-        assertEquals(4, db.billQueries.selectAll().executeAsList().size)
+        clearLocalData(db)
+        clearLocalData(db)
+        assertEquals(0, db.billQueries.selectAll().executeAsList().size)
         assertEquals(1, BookRepository(db).books().size)
 
         // 清空后仍可正常记账，不会因缺默认分类/账本而卡住。
         val repo = BillsRepository(db)
         val bill = sampleBill(today)
         repo.saveWithBalance(bill)
-        assertEquals(5, db.billQueries.selectAll().executeAsList().size)
+        assertEquals(1, db.billQueries.selectAll().executeAsList().size)
     }
 
     private fun sampleBill(day: Long) = com.meow.ledger.shared.db.Bill(
