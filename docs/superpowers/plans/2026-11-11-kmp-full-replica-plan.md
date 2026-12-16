@@ -191,3 +191,20 @@ ad_free: 不接入广告 SDK，不调用广告请求端点
 | S13（复制年预算与统计自定义区间） | 本提交 | `:shared:jvmTest :app:assembleDebug` BUILD SUCCESSFUL（47 套件 / 236 用例 / 0 失败）；`BudgetIncludeTest` 8 用例、`CustomStatsRangeTest` 5 用例；`git diff --check` 通过 | vivo V2419A：预算页弹二次确认后复制 2025→2026 两个来源月（`budget`/`cate_budget` 实证，已有目标月不覆盖）；统计页应用 `20261101–20261130` 汇总 93.70 / 20000.00 / 19906.30，窄区间 `20261101–20261102` 汇总 47.80，分类下钻随之变 2 笔，点周/月/年或重置恢复快捷周期；无效日期、倒序日期与空来源年均有错误提示 | 完成（其它品牌待验） |
 
 > **实测基线（2026-11-12 状态对账时补记）**：`origin/master` 上的 `:shared:jvmTest` = **139 tests / 0 failures**，`:app:assembleDebug` = **BUILD SUCCESSFUL**；环境 JDK 17.0.21 + Gradle 8.11.1（wrapper jar 方式，无 `gradlew` 脚本）。上表各切片的「96 / 100 / 113 / 116 / 118 tests」是当时提交记录里的历史数字，与最新基线口径不同，不要累加或当成当前值；本次对账未逐个重跑历史提交。三个先于状态对账 PR 合并的分支各自报告的测试数：PR #3 `fix/network-contract` 174 用例、PR #2 `fix/db-migration-v3` 145 用例、PR `fix/interaction-discipline` 新增 `AutoBatchConfirmTest` / `ClearLocalDataTest`（各分支独立口径，合并后以 CI 实测为准）。
+
+## 2026-12-15 · 我的页与底栏对照记录
+
+本轮变更位于当前工作树，尚未提交，未分配提交号。范围为「我的」与底栏视觉、相应快捷入口、音效 / 震动设置及系统栏主题同步，不是全业务回归。
+
+| 项目 | 本轮结果 |
+| --- | --- |
+| 页面与图稿 | 原创猫头像、资产纸条、纸纹与纸张分区、15 项常用功能、其余更多工具；375 设计宽度局部密度适配；各功能独立自绘图标、白纸胶囊与铅笔 Dock、根页动态底栏预留 |
+| 行为接线 | 我的→自动记账 / OCR / 报告 / 提醒分别进入现有功能；报告和 OCR 的页面、系统返回均回我的。两项反馈默认开启，开启时预览、手工保存成功后反馈，Android 离开前台释放声音资源；设置快照与清空恢复统一 |
+| Gradle 与 JVM | `.tmp/pro/visual-2026-12-15/gradle-final.log`：`:checkAdDeps :shared:jvmTest :app:assembleDebug :app:assembleDebugAndroidTest` 为 `BUILD SUCCESSFUL in 11s`，120 tasks / 19 executed；55 suites / 306 tests / 0 failures / 0 errors / 0 skipped。`SettingsTest`、`ClearLocalDataTest` 于 2026-12-15 01:05:46 实际执行 |
+| MuMu 已复核 | 当前 APK 已安装；开关关闭→force-stop→重启仍关闭→恢复开启；反馈入口和报告 / OCR 双返回正常；深色头像与系统栏文字可读。截图和 XML 在 `.tmp/pro/visual-2026-12-15/`，逐项文件见 `docs/功能差距表.md` 同日记录 |
+| 主题仪器补验 | 安装当前测试 APK 后仅执行 `ThemeAndWidgetInstrumentedTest#themeSettingPersistsAcrossStoreInstances`，`theme-instrumentation.log` 输出 `OK (1 test)` |
+| 字体与系统主题复核 | `accepted-light-font130.png`、`accepted-dark-font130.png` 已目检：两主题 1.3 倍字体下底栏四侧标签完整，底缘缺笔画已修正；Dock 与根页内容预留共用随 `fontScale` 变化的高度计算。`accepted-light-mine-top.png`、`accepted-light-mine-other.png` 为字体恢复 1.0 后的浅色页面。`follow-system-dark.png`、`follow-system-light.png` 确认跟随系统模式下页面与状态栏同步切换；设备测试设置已恢复 |
+| 字体修正增量构建 | `.tmp/pro/visual-2026-12-15/gradle-fontscale.log`：`:checkAdDeps :app:assembleDebug :app:assembleDebugAndroidTest` 为 `BUILD SUCCESSFUL in 10s`，115 tasks / 12 executed / 103 up-to-date。变更仅涉及 `Dock.kt`、`NotebookLayout.kt`、`Mine.kt`；shared 未变，JVM 沿用本轮此前实际执行的 306 项全部通过结果 |
+| 根页、横屏与返回复核 | `final-dark-landscape-mine-stable.png` 的横屏头像、更多工具七项与 Dock 完整；`final-dark-home-bottom.png` 的查看全部流水 / 自动记账、`final-dark-stats-bottom.png` 的末项标签 / 年度报表均未被底栏遮挡。大字体更多工具业务行可读，下半列表可滚动查看；早期 Dock 裁切结论以 `accepted-light-font130.png`、`accepted-dark-font130.png` 新图取代。最新 APK 已走通账单→统计→年度报表→返回→我的→自动记账→系统返回我的，记录在 `accepted-bills-root.png`、`accepted-auto-root.png`、`accepted-auto-return-mine.png` |
+| 最终交付构建 | 最后仅整理 `Mine.kt` 缩进与未使用 import；`.tmp/pro/visual-2026-12-15/gradle-delivery.log` 的 `:checkAdDeps :app:assembleDebug` 为 `BUILD SUCCESSFUL in 9s`，85 tasks / 10 executed / 75 up-to-date，APK 已成功安装到 MuMu |
+| 保留边界 | 此前全量仪器 12 项中 1 项失败仍保留：`widgetConfigValidatesParamsAndSavesBinding` 的 `expected:<[本月收支]> but was:<[小组件]>`；本轮主题单项通过不覆盖该失败，其它未验业务仍按差距表登记 |

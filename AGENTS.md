@@ -22,7 +22,7 @@
 - `../rea-artifact-evidence.json` — REA 归档清单 Evidence。
 - `../jadx_out/sources/` — jadx 1.4.7 反编译源码（23,028 个 `.java`）。
 - `../apktool_out/` — 资源反编译。
-- `../screens/screen.png` — 灯影 App 截图，仅作 UI 风格基准。
+- `../screens/screen.png` — 灯影 App 截图，仅作 Web 规格参考；KMP 视觉目标以阿柴记账样本与 `docs/风格对照.md` §8 为准。
 - `../base.apk` — 样本只读副本（约 81 MB）。
 
 仓库内的设计与状态入口：
@@ -33,13 +33,14 @@
 - `docs/接口实现对照表.md` — 端点级实现位置。
 - `docs/功能页面对照.md` — 页面与 KMP 路由。
 
-灯影风格以仓库内的 `kmp/ui/src/commonMain/kotlin/com/meow/ledger/ui/theme/` 为准：
+KMP 阿柴风格以仓库内的 `kmp/ui/src/commonMain/kotlin/com/meow/ledger/ui/theme/` 和 `docs/风格对照.md` §8 为准；Web 规格参考仍沿用灯影风格：
 
 - `Color.kt`：`LightPalette` / `DarkPalette`。
 - `Glass.kt`：`LightGlass` / `DarkGlass`。
 - `AppTheme.kt`：`isDarkTheme` / `paletteOf` / `glassOf` / `MeowTheme`。
 - `AppTypography.kt`：`AppTypographyScheme` / `AppTypography`。
-- 交互基准：胶囊搜索框、横向 chip、圆角卡片网格、玻璃底栏 Dock。
+- KMP 视觉基准：薄荷绿背景、暖纸色账单页、黄边纸张与自绘夹子、深青文字、五入口 Dock；不得复制样本图稿或会员促销。
+- Web 规格交互基准：胶囊搜索框、横向 chip、圆角卡片网格、玻璃底栏 Dock。
 
 工作树边界：
 
@@ -52,7 +53,7 @@
 ## 1. 硬性要求与不可越过的边界
 
 1. **功能完整，不落接口**：覆盖 21 个模块的功能面，并逐一实现 `03` §3 与 `spec/endpoints.json` 的全部 114 条记录（112 个注解端点 + 2 个动态 `@Url` 条目）；字段名应与样本一致。发现接口不完整时，用 REA 回样本补取。
-2. **UI 风格与灯影一致**：配色、玻璃质感、字阶、圆角、胶囊控件、底栏交互对齐仓库内 `kmp/ui/.../theme/` 与 `../screens/screen.png`。交互逻辑必须满足 §6。
+2. **KMP UI 与阿柴样本一致**：配色、纸张账单结构、字阶、圆角和五入口底栏对齐 `docs/风格对照.md` §8 与仓库内主题 token；Web 规格参考继续使用灯影风格。交互逻辑必须满足 §6。
 3. **App 保持无广告**：不接广告 SDK，不调用广告请求，不展示广告位；`Config/GetV2` 广告开关固定关闭。
 4. **本地优先**：所有写操作先落本地 SQLDelight 库，再进入 `sync_queue` 同步；云端不可达不能阻塞记账。
 5. **Git 与远程仓库**：远程仓库已建立为 `xiao-hans/meow-ledger`。里程碑完成后的提交/推送以用户当前授权为准，不把本文件当作单独的授权。
@@ -98,11 +99,11 @@
 | 层 | 选型 | 说明 |
 |---|---|---|
 | 运行形态 | Kotlin Multiplatform + Compose Multiplatform Android App | 唯一交付物；`:app` 装配 `:shared` 与 `:ui` |
-| 样式 | `kmp/ui/` 的灯影主题 token | 深浅色三态；页面不硬编码颜色 |
+| 样式 | `kmp/ui/` 的阿柴薄荷 / 暖纸主题 token | 深浅色三态；页面不硬编码颜色 |
 | 本地库 | SQLDelight 2.4.1 + `MeowDatabase` | schema v6，38 张表，迁移 1–5 |
 | 网络 | Ktor Client 3.6.0 + `MeowApi` | 114 条契约记录，明文 JSON，统一响应封装 |
 | 系统能力 | Android Service / Receiver / Provider 与动态权限 | 通知监听、无障碍、MediaProjection、精确闹钟、小组件、生物识别 |
-| 图表 | Compose Canvas | 对齐灯影配色，深浅色可读 |
+| 图表 | Compose Canvas | 使用语义主题色，深浅色可读 |
 | 图标 | 自绘矢量图标 | 不复制原 App 资源 |
 
 构建基线：JDK 17、Gradle 8.11.1、AGP 8.7.3、Kotlin 2.1.10、Compose Multiplatform 1.7.3、Ktor 3.6.0；Android `minSdk = 26`，`compileSdk = 36`，`targetSdk = 36`。
@@ -112,7 +113,7 @@
 | 模块 | 职责 | 允许依赖 |
 |---|---|---|
 | `:app` | Android 入口、Manifest、系统服务/Receiver、权限、仪器测试 | `:shared`、`:ui` |
-| `:ui` | Compose 页面、导航、灯影主题与组件 | `:shared` |
+| `:ui` | Compose 页面、导航、阿柴风格主题与组件 | `:shared` |
 | `:shared` | SQLDelight、网络契约、领域规则、Repository、同步队列、平台抽象 | 不依赖 `:ui` / `:app` |
 
 依赖方向是约束，不是建议：`:shared` 不得反向依赖 `:ui` 或 `:app`；`:ui` 不得依赖 `:app`。需要改变依赖方向时，先在设计中说明原因，再改构建脚本。
@@ -186,7 +187,7 @@ works/
 | 声明完成/修复/测试通过/提交前 | `verification-before-completion` | 必须先跑验证命令并看到输出 |
 | 报告 bug、抛错、性能回归 | `diagnose` | 复现 → 最小化 → 假设 → 插桩 → 修复 → 回归 |
 | 需求是 TDD / 红绿重构 | `tdd` | 测试先行，先红后绿 |
-| UI/页面/组件/视觉实现或改版 | `frontend-design`，必要时再 `design-taste-frontend` | 保证灯影质感，不走模板化 AI 观感 |
+| UI/页面/组件/视觉实现或改版 | `frontend-design`，必要时再 `design-taste-frontend` | 延续阿柴样本的薄荷 / 纸张视觉，不走模板化 AI 观感 |
 | 主题 token、切换与视觉系统 | `theme-factory` | 统一深浅色与组件 token |
 | 写/改 README、架构说明、接口对照表 | `hai-simplified-technical` | 术语一致、句子短、无翻译腔 |
 | 文档写完后核对与代码/接口清单是否漂移 | `hai-audit-docs` | 防止 114 条契约与实现脱节 |
@@ -285,7 +286,7 @@ java -cp gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain 
 - [ ] `spec/endpoints.json` 中该里程碑涉及的 114 条契约记录全部在 `kmp/shared/network/` 有实现，字段名一致；新增/修改已同步到 `docs/接口实现对照表.md`。
 - [ ] `docs/功能差距表.md` 对应行标记状态、KMP 实现位置和验证方式；不得把「编译通过」写成「已实现」。
 - [ ] `docs/功能页面对照.md` 登记该里程碑涉及的页面与 KMP 路由。
-- [ ] UI 使用 `kmp/ui/` 灯影主题 token，无硬编码颜色；深浅色都检查过。
+- [ ] KMP UI 使用 `kmp/ui/` 阿柴主题 token，无硬编码颜色；深浅色都检查过。
 - [ ] 交互纪律 §6 的 10 条逐条过一遍。
 - [ ] `.sq` 有变更时新增 `N.sqm`、`version` +1，且 `MigrationTest` 覆盖新路径。
 - [ ] `:checkAdDeps`、`:shared:jvmTest`、`:app:assembleDebug` 通过；Android 能力有仪器测试或真机验证输出。
