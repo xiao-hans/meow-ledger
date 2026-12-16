@@ -70,12 +70,21 @@ class ExchangeRepository(private val db: MeowDatabase) {
     /** 全部账单，导出和搜索都从这里取。 */
     fun all(): List<Bill> = db.billQueries.selectAll().executeAsList()
 
-    /** 按备注、分类名、账单号、金额、日期筛选。query 为空时只按类型筛。 */
-    fun search(query: String, type: Long = 0): List<Bill> {
+    /**
+     * 按备注、分类名、账单号、金额、日期筛选。query 为空时只按类型 / 日期 / 账本筛。
+     * `fromDay`、`toDay` 为 0 表示不限；`bookId` 为 0 表示不限账本。
+     */
+    fun search(query: String, type: Long = 0, fromDay: Int = 0, toDay: Int = 0, bookId: Long = 0): List<Bill> {
         val needle = query.trim()
         val names = categoryNames()
+        // 起止日期填反了按用户手滑处理：交换后继续筛，不给空结果。
+        val low = if (fromDay != 0 && toDay != 0 && fromDay > toDay) toDay else fromDay
+        val high = if (fromDay != 0 && toDay != 0 && fromDay > toDay) fromDay else toDay
         return all().filter { bill ->
             (type == 0L || bill.type == type) &&
+                (low == 0 || bill.day >= low) &&
+                (high == 0 || bill.day <= high) &&
+                (bookId == 0L || bill.book_id == bookId) &&
                 (needle.isEmpty() || hit(bill, needle, names[bill.member_cate_id] ?: ""))
         }
     }

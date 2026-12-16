@@ -338,14 +338,19 @@ data class DrillRow(val key: Long, val cents: Long, val count: Int)
 
 class TagDrill(private val db: MeowDatabase) {
 
-    /** 按标签聚合一段期间的账单。只算 bill_tag 关联表里出现的标签。 */
+    /**
+     * 按标签聚合一段期间的账单。只算 bill_tag 关联表里出现的标签。
+     * 一笔账单挂多个标签时，每个标签各计一次、金额各自全额计入（不摊分），
+     * 因此各标签净额合计可能大于总支出；同一 (client_id, tag_id) 重复行先去重。
+     */
     fun byTag(fromDay: Long, toDay: Long, type: Long, bookId: Long = 0): List<DrillRow> {
         val refunds = refundsOf(fromDay, toDay)
         val links = db.s2Queries.selectBillTags().executeAsList()
-            .associateBy({ it.client_id }) { it.tag_id }
+            .groupBy({ it.client_id }, { it.tag_id })
+            .mapValues { (_, tagIds) -> tagIds.distinct() }
         return drill(fromDay, toDay, type, bookId)
-            .filter { links.containsKey(it.client_id) }
-            .groupBy { links.getValue(it.client_id) }
+            .flatMap { bill -> links[bill.client_id].orEmpty().map { tagId -> tagId to bill } }
+            .groupBy({ it.first }) { it.second }
             .map { (tagId, items) ->
                 DrillRow(
                     key = tagId,

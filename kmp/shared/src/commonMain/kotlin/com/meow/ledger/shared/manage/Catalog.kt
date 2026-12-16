@@ -1,6 +1,7 @@
 package com.meow.ledger.shared.manage
 
 import com.meow.ledger.shared.bills.DEFAULT_CATEGORIES
+import com.meow.ledger.shared.bills.CategoryRepository
 import com.meow.ledger.shared.bills.seedCategoriesIfEmpty
 import com.meow.ledger.shared.db.Category
 import com.meow.ledger.shared.db.MeowDatabase
@@ -31,9 +32,16 @@ val CATEGORY_ICONS: List<CategoryIcon> = listOf(
 class CatalogRepository(private val db: MeowDatabase) {
     fun ensureSeed() = seedCategoriesIfEmpty(db)
 
-    /** 某类型的全部分类，含已隐藏。 */
-    fun categories(type: Long): List<Category> =
-        db.categoryQueries.selectAllOfType(type).executeAsList()
+    /**
+     * 某类型的分类，含已隐藏。`bookId = 0` 走全量（不叠加账本扩展表的排序/隐藏），
+     * 非 0 走 `listWithExtend`，得到该账本下的排序与隐藏结果。
+     */
+    fun categories(type: Long, bookId: Long = 0): List<Category> =
+        if (bookId == 0L) {
+            db.categoryQueries.selectAllOfType(type).executeAsList()
+        } else {
+            CategoryRepository(db).listWithExtend(type, bookId)
+        }
 
     /** 某类型的可见分类，供记一笔的分类选择器使用。 */
     fun visibleCategories(type: Long): List<Category> =

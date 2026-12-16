@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -37,7 +41,10 @@ import com.meow.ledger.shared.bills.netPaid
 import com.meow.ledger.shared.bills.refundedCents
 import com.meow.ledger.shared.bills.toCents
 import com.meow.ledger.shared.db.Bill
+import com.meow.ledger.shared.db.Assets
 import com.meow.ledger.shared.db.Refund_bill
+import com.meow.ledger.shared.stats.validStatsDay
+import com.meow.ledger.ui.auto.TicketThumb
 import com.meow.ledger.ui.home.formatDay
 import com.meow.ledger.ui.home.formatYuan
 import com.meow.ledger.ui.theme.GlassChip
@@ -67,21 +74,30 @@ private fun typeName(type: Long) = when (type) {
 fun BillDetail(
     bill: Bill,
     categoryName: String,
+    bookName: String,
+    assetName: String,
+    tagNames: List<String>,
+    assets: List<Assets>,
     refunds: List<Refund_bill>,
     message: String?,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    onAddRefund: (Long) -> Unit,
-    onEditRefund: (String, Long) -> Unit,
+    onAddRefund: (cents: Long, day: Long, desc: String, assetId: Long) -> Unit,
+    onEditRefund: (id: String, cents: Long, day: Long, desc: String, assetId: Long) -> Unit,
     onRevokeRefund: (String) -> Unit,
 ) {
     val palette = LocalPalette.current
     val refunded = refundedCents(refunds)
     var amount by rememberSaveable { mutableStateOf("") }
     var editRefundId by rememberSaveable { mutableStateOf<String?>(null) }
+    var refundDay by rememberSaveable { mutableStateOf("") }
+    var refundDesc by rememberSaveable { mutableStateOf("") }
+    var refundAssetId by rememberSaveable { mutableStateOf(0L) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var revokeId by rememberSaveable { mutableStateOf<String?>(null) }
+    val refundDayText = refundDay.ifBlank { bill.day.toString() }
+    val refundDayOk = validStatsDay(refundDayText.toLongOrNull() ?: 0L)
 
     Box(Modifier.background(palette.appBg)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 104.dp)) {
@@ -137,13 +153,27 @@ fun BillDetail(
             ) {
                 DetailRow("备注", bill.desc.ifBlank { "无" })
                 if (bill.images.isNotBlank()) {
-                    DetailRow("图片", bill.images.split(',').filter { it.isNotBlank() }.size.toString() + " 张")
+                    val paths = bill.images.split(',').filter { it.isNotBlank() }
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("图片", color = palette.textSecondary, fontSize = 14.sp)
+                        Spacer(Modifier.width(16.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(paths) { path ->
+                                TicketThumb(
+                                    path,
+                                    Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)),
+                                )
+                            }
+                        }
+                    }
                 }
-                DetailRow("账本", "#${bill.book_id}")
-                DetailRow("账户", "#${bill.from_assets_id}")
-                DetailRow("标签", bill.tag_ids.ifBlank { "无" })
+                DetailRow("账本", bookName)
+                DetailRow("账户", assetName)
+                DetailRow("标签", tagNames.joinToString("、").ifBlank { "无" })
                 DetailRow("来源", SOURCE[bill.source] ?: "未知")
-                DetailRow("票据", imageCount(bill.images))
                 DetailRow("账单编号", shortId(bill.client_id))
             }
 
@@ -173,15 +203,22 @@ fun BillDetail(
                                 fontSize = 12.sp,
                             )
                         }
-                        TextButton("改金额") { editRefundId = refund.id; amount = formatYuan(refund.money) }
+                        TextButton("修改") {
+                            editRefundId = refund.id
+                            amount = formatYuan(refund.money)
+                            refundDay = refund.day.toString()
+                            refundDesc = refund.desc
+                            refundAssetId = refund.asset_id
+                        }
                         TextButton("撤销") { revokeId = refund.id }
                     }
                 }
+                val editing = editRefundId != null
                 Row(
                     Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(if (editRefundId == null) "新增退款（元）" else "修改退款（元）", Modifier.weight(1f), color = palette.textPrimary, fontSize = 15.sp)
+                    Text(if (!editing) "新增退款（元）" else "修改退款（元）", Modifier.weight(1f), color = palette.textPrimary, fontSize = 15.sp)
                     BasicTextField(
                         value = amount,
                         onValueChange = { amount = it },
@@ -197,23 +234,105 @@ fun BillDetail(
                         },
                     )
                 }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("退款日期", Modifier.weight(1f), color = palette.textSecondary, fontSize = 14.sp)
+                    BasicTextField(
+                        value = refundDayText,
+                        onValueChange = { refundDay = it.filter { ch -> ch.isDigit() }.take(8) },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = if (refundDayOk) palette.textPrimary else palette.danger,
+                            fontSize = 15.sp,
+                        ),
+                        cursorBrush = SolidColor(palette.brand),
+                        modifier = Modifier.width(110.dp),
+                        decorationBox = { inner ->
+                            Box(contentAlignment = Alignment.CenterEnd) {
+                                inner()
+                            }
+                        },
+                    )
+                }
+                if (!refundDayOk) {
+                    Text(
+                        "日期按 yyyyMMdd 填，例如 ${bill.day}",
+                        Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                        color = palette.danger,
+                        fontSize = 12.sp,
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("退款备注", Modifier.weight(1f), color = palette.textSecondary, fontSize = 14.sp)
+                    BasicTextField(
+                        value = refundDesc,
+                        onValueChange = { refundDesc = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = palette.textPrimary, fontSize = 15.sp),
+                        cursorBrush = SolidColor(palette.brand),
+                        modifier = Modifier.width(150.dp),
+                        decorationBox = { inner ->
+                            Box(contentAlignment = Alignment.CenterEnd) {
+                                if (refundDesc.isEmpty()) Text("退款", color = palette.textSecondary, fontSize = 15.sp)
+                                inner()
+                            }
+                        },
+                    )
+                }
+                Text(
+                    "退回到账户",
+                    Modifier.padding(start = 16.dp, top = 8.dp),
+                    color = palette.textSecondary,
+                    fontSize = 14.sp,
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    GlassChip("未指定", refundAssetId == 0L, onClick = { refundAssetId = 0L })
+                    assets.take(3).forEach { asset ->
+                        GlassChip(asset.name, refundAssetId == asset.id, onClick = { refundAssetId = asset.id })
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
             }
 
             Spacer(Modifier.height(10.dp))
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (editRefundId != null) {
                     Box(Modifier.weight(1f)) {
-                        ActionButton("取消修改", primary = false) { editRefundId = null; amount = "" }
+                        ActionButton("取消修改", primary = false) {
+                            editRefundId = null
+                            amount = ""
+                            refundDay = ""
+                            refundDesc = ""
+                            refundAssetId = 0L
+                        }
                     }
                 }
                 Box(Modifier.weight(1f)) {
                     ActionButton(if (editRefundId == null) "记录退款" else "保存修改", primary = false) {
                         val cents = toCents(amount)
                         if (cents == null || cents <= 0) return@ActionButton
+                        if (!refundDayOk) return@ActionButton
+                        val day = refundDayText.toLong()
+                        val desc = refundDesc.ifBlank { "退款" }
                         val id = editRefundId
-                        if (id == null) onAddRefund(cents) else onEditRefund(id, cents)
+                        if (id == null) {
+                            onAddRefund(cents, day, desc, refundAssetId)
+                        } else {
+                            onEditRefund(id, cents, day, desc, refundAssetId)
+                        }
                         amount = ""
                         editRefundId = null
+                        refundDay = ""
+                        refundDesc = ""
+                        refundAssetId = 0L
                     }
                 }
             }
@@ -345,11 +464,6 @@ private fun ActionButton(
 private fun signedMoney(type: Long, cents: Long): String {
     val sign = if (type == TYPE_INCOME) "+" else "-"
     return "$sign¥ ${formatYuan(cents)}"
-}
-
-private fun imageCount(images: String): String {
-    val count = images.split(',').count { it.isNotBlank() }
-    return if (count == 0) "无" else "$count 张"
 }
 
 private fun shortId(id: String): String = if (id.length > 14) id.take(14) + "…" else id

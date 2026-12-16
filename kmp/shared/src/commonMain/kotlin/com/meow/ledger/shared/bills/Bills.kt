@@ -3,6 +3,7 @@ package com.meow.ledger.shared.bills
 import com.meow.ledger.shared.db.Bill
 import com.meow.ledger.shared.db.MeowDatabase
 import com.meow.ledger.shared.manage.AccountRepository
+import com.meow.ledger.shared.manage.TagRepository
 import com.meow.ledger.shared.network.SyncEngine
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -144,20 +145,71 @@ class BillsRepository(private val db: MeowDatabase, private val sync: SyncEngine
     }
 
     /**
-     * 批量改分类：逐笔落库，再逐笔入队 `Bills/Update`。
+     * 批量改字段：逐笔落库，再逐笔入队 `Bills/Update`。
      * 每笔都用 [billItemPayload] 发完整的 `Items<BillItem>`（与 [saveWithBalance] 同形状），
-     * 只把 `memberCateId` 改成新值，不带残缺 item。返回实际改动条数。
+     * 不带残缺 item。除 `memberId/clientIds` 外的形参为 null 表示「不改这一列」。
+     * `cateId = 0` 是合法值（未分类）；不存在的 clientId 静默跳过；空列表直接返回 0 不写库。
+     * 改账户时先回滚旧账户余额再按新账户记账，避免批量换账户后余额对不上。
+     * 返回实际改动条数。
      */
-    fun batchUpdate(memberId: Long, clientIds: List<String>, cateId: Long): Int {
-        val changed = clientIds.mapNotNull { clientId ->
+    fun batchUpdate(
+        memberId: Long,
+        clientIds: List<String>,
+        cateId: Long? = null,
+        bookId: Long? = null,
+        assetId: Long? = null,
+        day: Int? = null,
+        notInBudget: Long? = null,
+    ): Int {
+        if (clientIds.isEmpty()) return 0
+        val changed = clientIds.distinct().mapNotNull { clientId ->
             val bill = db.billQueries.selectOne(memberId, clientId).executeAsOneOrNull() ?: return@mapNotNull null
-            bill.copy(member_cate_id = cateId, local_update_time = now())
+            bill to bill.copy(
+                member_cate_id = cateId ?: bill.member_cate_id,
+                book_id = bookId ?: bill.book_id,
+                from_assets_id = assetId ?: bill.from_assets_id,
+                day = day?.toLong() ?: bill.day,
+                not_in_budget = notInBudget ?: bill.not_in_budget,
+                local_update_time = now(),
+            )
+        }
+        changed.forEach { (old, updated) ->
+            db.billQueries.upsert(updated)
+            if (old.from_assets_id != updated.from_assets_id || old.to_assets_id != updated.to_assets_id) {
+                applyBalance(old.copy(money = -old.money))
+                applyBalance(updated)
+            }
+            enqueueBillWrite("Bills/Update", updated)
+        }
+        return changed.size
+    }
+
+    /** 批量重设标签集（幂等：先清后写）。只处理本地存在的账单，返回改动条数。 */
+    fun batchSetTags(memberId: Long, clientIds: List<String>, tagIds: List<Long>): Int {
+        if (clientIds.isEmpty()) return 0
+        val tags = TagRepository(db)
+        val changed = clientIds.distinct().mapNotNull { clientId ->
+            val bill = db.billQueries.selectOne(memberId, clientId).executeAsOneOrNull() ?: return@mapNotNull null
+            tags.setBillTags(clientId, memberId, tagIds.distinct())
+            bill.copy(tag_ids = tagIds.distinct().joinToString(","), local_update_time = now())
         }
         changed.forEach { updated ->
             db.billQueries.upsert(updated)
             enqueueBillWrite("Bills/Update", updated)
         }
         return changed.size
+    }
+
+    /** 批量删除：逐笔走 [deleteWithBalance]，账户余额必须跟着回滚。返回删除条数。 */
+    fun batchDelete(memberId: Long, clientIds: List<String>): Int {
+        if (clientIds.isEmpty()) return 0
+        var deleted = 0
+        clientIds.distinct().forEach { clientId ->
+            if (db.billQueries.selectOne(memberId, clientId).executeAsOneOrNull() == null) return@forEach
+            deleteWithBalance(memberId, clientId)
+            deleted += 1
+        }
+        return deleted
     }
 
     /** 按备注关键字搜账单，bookId 为 0 时不限账本。 */

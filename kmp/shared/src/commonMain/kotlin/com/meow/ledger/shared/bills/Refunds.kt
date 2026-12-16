@@ -24,8 +24,11 @@ class RefundRepository(private val db: MeowDatabase) {
         cents: Long,
         day: Long,
         desc: String = "退款",
+        assetId: Long = 0,
         memberId: Long = 0,
     ): Refund_bill {
+        // 金额必须为正：0 或负数不是退款。沿用现有校验口径（IllegalArgumentException），不新增异常类型。
+        require(cents > 0) { "退款金额必须大于 0" }
         val already = ofBill(billClientId).sumOf { it.money }
         if (already + cents > billCents) throw RefundTooLarge(billCents, already, cents)
         val now = day * 1000000
@@ -34,7 +37,7 @@ class RefundRepository(private val db: MeowDatabase) {
             client_id = billClientId,
             member_id = memberId,
             money = cents,
-            asset_id = 0,
+            asset_id = assetId,
             day = day,
             desc = desc,
             images = "",
@@ -47,11 +50,28 @@ class RefundRepository(private val db: MeowDatabase) {
         return row
     }
 
-    /** 修改退款金额：本账单全部退款合计不能超过原账单金额。 */
-    fun update(old: Refund_bill, cents: Long, billCents: Long): Refund_bill {
+    /**
+     * 修改退款金额 / 日期 / 备注 / 账户：本账单全部退款合计不能超过原账单金额（排除本条自身）。
+     * `day` 原样保存，不改数量级；`assetId = 0` 表示未指定账户。
+     */
+    fun update(
+        old: Refund_bill,
+        cents: Long,
+        billCents: Long,
+        day: Long = old.day,
+        desc: String = old.desc,
+        assetId: Long = old.asset_id,
+    ): Refund_bill {
+        require(cents > 0) { "退款金额必须大于 0" }
         val others = ofBill(old.client_id).filter { it.id != old.id && it.status == 0L }.sumOf { it.money }
         if (others + cents > billCents) throw RefundTooLarge(billCents, others, cents)
-        val row = old.copy(money = cents, update_date = old.day * 1000000)
+        val row = old.copy(
+            money = cents,
+            day = day,
+            desc = desc,
+            asset_id = assetId,
+            update_date = day * 1000000,
+        )
         db.refundQueries.upsert(row)
         return row
     }

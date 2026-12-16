@@ -24,6 +24,7 @@ import com.meow.ledger.shared.bills.netPaid
 import com.meow.ledger.shared.db.Bill
 import com.meow.ledger.shared.db.Refund_bill
 import com.meow.ledger.shared.db.Tag
+import com.meow.ledger.shared.stats.DrillRow
 import com.meow.ledger.shared.stats.PeriodTotal
 import com.meow.ledger.ui.auto.BackHeader
 import com.meow.ledger.ui.home.formatYuan
@@ -42,6 +43,7 @@ fun StatsPages(
     bills: List<Bill>,
     refunds: List<Refund_bill>,
     tags: List<Tag>,
+    tagRows: List<DrillRow>,
     months: List<PeriodTotal>,
     onOpenPage: (String) -> Unit,
     onOpenBill: (String) -> Unit,
@@ -71,7 +73,7 @@ fun StatsPages(
                 onBack = onBack,
             )
         }
-        page == "tags" -> TagPickerPage(tags, month, year, type, onOpenPage, onBack)
+        page == "tags" -> TagPickerPage(tags, tagRows, onOpenPage, onBack)
         page == "type" -> BillListPage(
             title = if (type == 2L) "收入明细" else "支出明细",
             bills = bills,
@@ -143,33 +145,55 @@ private fun BillListPage(
     }
 }
 
-/** 标签清单：点一个标签进它的账单清单。 */
+/**
+ * 标签清单：点一个标签进它的账单清单。
+ * 金额与笔数来自多对多展开：一笔账单挂多个标签时，每个标签各计一次、金额各自全额计入。
+ */
 @Composable
 private fun TagPickerPage(
     tags: List<Tag>,
-    month: Long,
-    year: Long,
-    type: Long,
+    rows: List<DrillRow>,
     onOpenPage: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val total = rows.sumOf { it.cents }
     Column(Modifier.fillMaxSize().background(palette.appBg)) {
         BackHeader("标签", onBack)
-        Column(Modifier.weight(1f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                "同一笔账单可计入多个标签，合计可能大于总支出",
+                color = palette.textSecondary,
+                fontSize = 12.sp,
+            )
             if (tags.isEmpty()) {
                 Text("还没有标签，在「分类与标签」里建一个后这里会出现", color = palette.textSecondary, fontSize = 13.sp)
+            } else if (rows.isEmpty()) {
+                Text("这段时间还没有挂标签的账单", color = palette.textSecondary, fontSize = 13.sp)
             }
-            tags.forEach { tag ->
+            rows.forEach { row ->
+                val name = tags.firstOrNull { it.tag_id == row.key }?.name ?: "标签 ${row.key}"
+                val share = if (total == 0L) 0 else row.cents * 100 / total
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clickable { onOpenPage("tag:${tag.tag_id}") }
+                        .clickable { onOpenPage("tag:${row.key}") }
                         .glassCard(elevation = 2.dp)
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
-                    Text(tag.name, color = palette.textPrimary)
-                    Text("看这个标签下的账单", color = palette.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(name, color = palette.textPrimary, modifier = Modifier.weight(1f))
+                        Text(formatYuan(row.cents), color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+                    }
+                    Text(
+                        "$share% · ${row.count} 笔",
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
                 }
             }
         }

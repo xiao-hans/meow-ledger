@@ -25,6 +25,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
@@ -407,7 +409,13 @@ internal fun GlassCard(
 
 /** onChange 为空时只读，用于展示不可改的字段。 */
 @Composable
-internal fun Field(label: String, value: String, onChange: ((String) -> Unit)? = null, hint: String = "") {
+internal fun Field(
+    label: String,
+    value: String,
+    onChange: ((String) -> Unit)? = null,
+    hint: String = "",
+    focusRequester: FocusRequester? = null,
+) {
     val palette = LocalPalette.current
     Column {
         Text(label, color = palette.textSecondary, fontSize = 12.sp)
@@ -418,7 +426,8 @@ internal fun Field(label: String, value: String, onChange: ((String) -> Unit)? =
             readOnly = onChange == null,
             singleLine = true,
             textStyle = androidx.compose.ui.text.TextStyle(color = palette.textPrimary, fontSize = 15.sp),
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.searchBg).padding(12.dp),
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.searchBg).padding(12.dp)
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
             decorationBox = { inner -> if (value.isEmpty()) Text(hint, color = palette.textSecondary, fontSize = 15.sp); inner() },
         )
     }

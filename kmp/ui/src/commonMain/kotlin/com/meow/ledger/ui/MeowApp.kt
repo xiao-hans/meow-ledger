@@ -38,6 +38,7 @@ import com.meow.ledger.shared.bills.RefundTooLarge
 import com.meow.ledger.shared.bills.TYPE_EXPENSE
 import com.meow.ledger.shared.bills.clearLocalData
 import com.meow.ledger.shared.bills.ensureLedgerDefaults
+import com.meow.ledger.shared.bills.shiftMonth
 import com.meow.ledger.shared.db.Rule
 import com.meow.ledger.shared.manage.AccountRepository
 import com.meow.ledger.shared.manage.AssetRepository
@@ -359,9 +360,16 @@ private fun MainApp(
                 )
             } else if (opened != null) {
                 val refunds = RefundRepository(AppGraph.database)
+                val assets = remember(revision) { AssetRepository(AppGraph.database).visible() }
+                val assetRepo = remember { AssetRepository(AppGraph.database) }
+                val tagRepo = remember { TagRepository(AppGraph.database) }
                 BillDetail(
                     bill = opened,
                     categoryName = categories.firstOrNull { it.id == opened.member_cate_id }?.title ?: "未分类",
+                    bookName = books.firstOrNull { it.first == opened.book_id }?.second ?: "默认账本",
+                    assetName = assetRepo.one(opened.from_assets_id)?.name ?: "未指定",
+                    tagNames = tagRepo.tagsOfBill(opened.client_id).map { it.name },
+                    assets = assets,
                     refunds = refunds.ofBill(opened.client_id),
                     message = detailMessage,
                     onBack = { openBill = null; detailMessage = null },
@@ -372,21 +380,36 @@ private fun MainApp(
                         revision++
                         AppGraph.permissionHost?.refreshWidgets()
                     },
-                    onEditRefund = { id, cents ->
+                    onEditRefund = { id, cents, day, desc, assetId ->
                         val refund = refunds.ofBill(opened.client_id).firstOrNull { it.id == id }
                         detailMessage = try {
-                            if (refund == null) "退款不存在" else { refunds.update(refund, cents, opened.money); revision++; null }
+                            if (refund == null) {
+                                "退款不存在"
+                            } else {
+                                refunds.update(refund, cents, opened.money, day = day, desc = desc, assetId = assetId)
+                                revision++
+                                null
+                            }
                         } catch (e: RefundTooLarge) {
                             "退款合计不能超过原账单金额"
                         }
                     },
-                    onAddRefund = { cents ->
+                    onAddRefund = { cents, day, desc, assetId ->
                         detailMessage = try {
-                            refunds.add(opened.client_id, opened.money, cents, today)
+                            refunds.add(
+                                billClientId = opened.client_id,
+                                billCents = opened.money,
+                                cents = cents,
+                                day = day,
+                                desc = desc,
+                                assetId = assetId,
+                            )
                             revision++
                             null
                         } catch (e: RefundTooLarge) {
                             "退款合计不能超过原账单金额"
+                        } catch (e: IllegalArgumentException) {
+                            "退款金额必须大于 0"
                         }
                     },
                     onRevokeRefund = { id -> refunds.remove(id); detailMessage = null; revision++ },
@@ -454,6 +477,11 @@ private fun MainApp(
                                 bills = inMonth,
                                 refunds = RefundRepository(AppGraph.database).all(),
                                 tags = TagRepository(AppGraph.database).list(1),
+                                tagRows = if (statsPage == "tags" || statsPage.startsWith("tag:")) {
+                                    drill.byTag(span.first, span.second, statsType, selectedBookId)
+                                } else {
+                                    emptyList()
+                                },
                                 months = stats.monthsOfYear(year, selectedBookId),
                                 onOpenPage = { statsPage = it },
                                 onOpenBill = { openBill = it; detailMessage = null },
@@ -593,11 +621,6 @@ private fun MainApp(
             )
         }
     }
-}
-
-private fun shiftMonth(month: Int, offset: Int): Int {
-    val serial = month / 100 * 12 + month % 100 - 1 + offset
-    return (serial / 12 * 100 + serial % 12 + 1).coerceIn(197001, 299912)
 }
 
 /** 把深链目标落到状态机；冷启动与 onNewIntent 共用，避免两套不一致的跳转。 */
@@ -740,14 +763,21 @@ private fun MinePages(
 ) {
     val database = AppGraph.database
     val month = com.meow.ledger.shared.stats.periodSpan(com.meow.ledger.shared.stats.TrendPeriod.MONTH, 1).second / 100
+    val books = BookRepository(database).books().map { it.id to it.name }
     when {
         page.startsWith("budget") -> BudgetPage(BudgetRepository(database), month, page, onOpen, onBack)
-        page == "search" -> SearchPage(ExchangeRepository(database), onOpenBill, onBack)
+        page == "search" -> SearchPage(ExchangeRepository(database), books, onOpenBill, onBack)
         page == "batch" -> BatchPage(onBack)
         page == "export" || page == "import" || page.startsWith("import:") -> ExchangePage(ExchangeRepository(database), AccountRepository(database, AppGraph.sync), page, onOpen, onBack)
         page.startsWith("book") -> BooksPage(BookRepository(database), page, onOpen, onBack)
         page.startsWith("asset") -> AssetsPage(AssetRepository(database), page, onOpen, onBack)
-        page.startsWith("categor") || page.startsWith("tag") -> CatalogPage(CatalogRepository(database), page, onOpen, onBack)
+        page.startsWith("categor") || page.startsWith("tag") -> CatalogPage(
+            CatalogRepository(database),
+            page,
+            onOpen,
+            onBack,
+            bookId = BookRepository(database).defaultBookId(),
+        )
         page.startsWith("fixed") -> FixedBillsPage(FixedBillRepository(database), page, onOpen, onBack)
         page.startsWith("installment") || page.startsWith("save-plan") -> PlansPage(PlanRepository(database), page, onOpen, onBack)
         page.startsWith("widget") -> WidgetsPage(
