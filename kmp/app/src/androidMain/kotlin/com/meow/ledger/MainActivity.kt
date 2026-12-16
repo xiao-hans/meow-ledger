@@ -1,13 +1,17 @@
 package com.meow.ledger
 
 import android.content.Intent
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import com.meow.ledger.platform.AndroidPermissionGateway
@@ -16,8 +20,6 @@ import com.meow.ledger.platform.PermissionStatus
 import com.meow.ledger.platform.ScreenCaptureActivity
 import com.meow.ledger.platform.ScreenCaptureTileService
 import com.meow.ledger.shared.auto.BASE_PERMISSION_KEYS
-import com.meow.ledger.shared.auto.PermissionCheckState
-import com.meow.ledger.shared.auto.basePermissionsSatisfied
 import com.meow.ledger.shared.auto.DEFAULT_WEBVIEW_URL
 import com.meow.ledger.shared.auto.DeepLinkTarget
 import com.meow.ledger.shared.auto.KEY_PERMISSION_INTRO_SHOWN
@@ -36,6 +38,7 @@ class MainActivity : ComponentActivity() {
     private val target = mutableStateOf(DeepLinkTarget(DeepLinkTarget.Kind.MAIN))
     private lateinit var gateway: AndroidPermissionGateway
     private lateinit var host: EntryHost
+    private var feedbackTone: ToneGenerator? = null
     private val permissionIntroState = MutableStateFlow(false)
     private var guidedKeys = emptyList<String>()
     private var guidedIndex = 0
@@ -48,12 +51,9 @@ class MainActivity : ComponentActivity() {
     private val requestPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             permissions.value = gateway.statuses().map(::toItem)
-            val baseHandled = basePermissionsSatisfied(
-                permissions.value.map { PermissionCheckState(it.key, it.granted, it.actionable) },
-            )
             if (fullPermissionTour) {
                 startFullPermissionTour()
-            } else if (introRuntimeLaunched && baseHandled) {
+            } else if (introRuntimeLaunched) {
                 introRuntimeLaunched = false
                 finishPermissionIntro()
             }
@@ -254,6 +254,41 @@ class MainActivity : ComponentActivity() {
                 runCatching { com.meow.ledger.platform.RemindScheduler.scheduleAll(this@MainActivity) }
             }
 
+            override fun updateSystemBars(dark: Boolean) {
+                if (isFinishing || isDestroyed) return
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+
+            override fun bookkeepingFeedback(sound: Boolean, haptics: Boolean) {
+                if (isFinishing || isDestroyed) return
+                val feedbackView = window.decorView
+                if (!feedbackView.hasWindowFocus()) return
+                if (sound) {
+                    runCatching {
+                        val tone = feedbackTone ?: ToneGenerator(AudioManager.STREAM_SYSTEM, 50)
+                            .also { feedbackTone = it }
+                        tone.startTone(ToneGenerator.TONE_PROP_ACK, 60)
+                    }.onFailure {
+                        runCatching { feedbackTone?.release() }
+                        feedbackTone = null
+                    }
+                }
+                if (haptics) {
+                    runCatching {
+                        feedbackView.performHapticFeedback(
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                HapticFeedbackConstants.CONFIRM
+                            } else {
+                                HapticFeedbackConstants.VIRTUAL_KEY
+                            },
+                        )
+                    }
+                }
+            }
+
             /** 平台 BiometricPrompt 只在 API 28+ 可用；26–27 直接回退口令。 */
             override fun biometricAvailable(): Boolean =
                 if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) {
@@ -335,6 +370,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        runCatching { feedbackTone?.release() }
+        feedbackTone = null
+        super.onStop()
     }
 
     /** 完全权限：只拉起第一项可选系统设置；用户处理完返回即放行，不串联厂商设置页。 */
