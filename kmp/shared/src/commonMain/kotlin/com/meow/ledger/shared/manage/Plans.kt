@@ -223,17 +223,36 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
             },
             clientId = "settle-$id",
         )
-        // 借据联动结清：扣款资产是借款类账户时，写一笔结清账单让余额归零并留下流水。
+        // 结清流水：换了出账账户（且不是借据类）时，把剩余本金 + 结清利息记成一笔转账，
+        // 让账户余额跟着动、账单页看得到这笔钱去哪了。借据类账户另有下面的归零逻辑。
         if (settleAsset > 0L) {
             db.assetQueries.selectOne(settleAsset).executeAsOneOrNull()?.let { asset ->
-                if (classOf(asset) == ASSET_CLASS_LOAN && asset.balance_cents != 0L) {
-                    val money = kotlin.math.abs(asset.balance_cents)
-                    val bill = if (asset.balance_cents > 0) {
-                        clearingBill(old.id, money, 14L, from = asset.id, to = 0L, desc = "结清：${asset.name}")
-                    } else {
-                        clearingBill(old.id, money, 15L, from = 0L, to = asset.id, desc = "结清：${asset.name}")
+                if (classOf(asset) == ASSET_CLASS_LOAN) {
+                    if (asset.balance_cents != 0L) {
+                        val money = kotlin.math.abs(asset.balance_cents)
+                        val bill = if (asset.balance_cents > 0) {
+                            clearingBill(old.id, money, 14L, from = asset.id, to = 0L, desc = "结清：${asset.name}")
+                        } else {
+                            clearingBill(old.id, money, 15L, from = 0L, to = asset.id, desc = "结清：${asset.name}")
+                        }
+                        BillsRepository(db, sync).saveWithBalance(bill)
                     }
-                    BillsRepository(db, sync).saveWithBalance(bill)
+                } else if (settleAsset != old.deduction_asset_id) {
+                    val settleMoney = old.remaining_money + settleInterest
+                    if (settleMoney > 0L) {
+                        BillsRepository(db, sync).saveWithBalance(
+                            clearingBill(
+                                planId = old.id,
+                                money = settleMoney,
+                                type = TYPE_TRANSFER,
+                                from = settleAsset,
+                                to = old.deduction_asset_id,
+                                desc = desc.ifBlank { "${old.name}_提前结清" },
+                                bookId = old.book_id,
+                                clientId = "settle-$id",
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -248,16 +267,18 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         from: Long,
         to: Long,
         desc: String,
+        bookId: Long = DEFAULT_BOOK_ID,
+        clientId: String = "payoff-$planId-${Random.nextLong()}",
     ): com.meow.ledger.shared.db.Bill {
         val now = currentTimeMillis()
         return com.meow.ledger.shared.db.Bill(
             member_id = LOCAL_MEMBER_ID,
-            client_id = "payoff-$planId-${Random.nextLong()}",
+            client_id = clientId,
             money = money,
             refund_money = 0,
             type = type,
             exchange = 0,
-            book_id = DEFAULT_BOOK_ID,
+            book_id = bookId,
             member_cate_id = 0,
             currency = "CNY",
             day = com.meow.ledger.shared.stats.todayAsDay(),
@@ -657,7 +678,7 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
 }
 
 /** `yyyyMMdd` 整数 day → 当日 00:00 毫秒（UTC 口径，与 [billDayOf] 互逆）。非法日期原样按 0 处理。 */
-internal fun dayToMillis(day: Long): Long {
+fun dayToMillis(day: Long): Long {
     if (day !in 19700101..29991231) return 0L
     val year = day / 10000
     val mon = day / 100 % 100

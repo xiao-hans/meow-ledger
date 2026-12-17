@@ -113,4 +113,47 @@ class PlansTest {
         assertTrue(clearing.type == 14L || clearing.type == 15L)
         assertEquals(0L, db.assetQueries.selectOne(6).executeAsOne().balance_cents)
     }
+
+    @Test
+    fun payOffWithAnotherAssetWritesTransferBill() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        MeowDatabase.Schema.create(driver)
+        val db = MeowDatabase(driver)
+        val repo = PlanRepository(db)
+        fun asset(id: Long, balance: Long) = com.meow.ledger.shared.db.Assets(
+            id = id, type_id = 1, type = 1, type_name = "bank", type_title = "银行卡",
+            name = "A$id", desc = "", icon = "", currency = "CNY",
+            create_date = 0, update_date = 0, credit_line = 0, repayment_date = 0,
+            statement_date = 0, is_remind = 0, is_total_assets = 1, is_next_bills = 0,
+            status = 1, balance_cents = balance,
+        )
+        db.assetQueries.upsert(asset(2, 70000))
+        db.assetQueries.upsert(asset(3, 90000))
+        val plan = repo.createInstallment("手机分期", 50000, count = 2, deductionAssetId = 2)
+        val before = db.billQueries.selectAll().executeAsList().size
+        val done = repo.payOff(plan.id, fromAssetId = 3, remainingInterest = 0)!!
+        assertEquals(0L, done.remaining_money)
+        val bills = db.billQueries.selectAll().executeAsList()
+        assertEquals(before + 1, bills.size)
+        val transfer = bills.first { it.type == 3L }
+        assertEquals(50000L, transfer.money)
+        assertEquals(3L, transfer.from_assets_id)
+        assertEquals(2L, transfer.to_assets_id)
+        assertEquals("settle-${plan.id}", transfer.client_id)
+        // 出账账户扣掉结清金额，扣款账户收到同额（分期本金此前从未入账，结清时补记一笔）。
+        assertEquals(40000L, db.assetQueries.selectOne(3).executeAsOne().balance_cents)
+        assertEquals(120000L, db.assetQueries.selectOne(2).executeAsOne().balance_cents)
+    }
+
+    @Test
+    fun payOffWithSameAssetWritesNoTransferBill() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        MeowDatabase.Schema.create(driver)
+        val db = MeowDatabase(driver)
+        val repo = PlanRepository(db)
+        val plan = repo.createInstallment("手机分期", 50000, count = 2, deductionAssetId = 2)
+        val before = db.billQueries.selectAll().executeAsList().size
+        repo.payOff(plan.id)
+        assertEquals(before, db.billQueries.selectAll().executeAsList().size)
+    }
 }
