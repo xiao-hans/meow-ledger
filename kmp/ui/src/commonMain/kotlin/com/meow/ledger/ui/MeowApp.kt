@@ -814,7 +814,7 @@ private fun MinePages(
     val books = BookRepository(database).books().map { it.id to it.name }
     when {
         page.startsWith("budget") -> BudgetPage(
-            BudgetRepository(database),
+            BudgetRepository(database, AppGraph.sync),
             month,
             selectedBookId.takeIf { it != 0L } ?: BookRepository(database, AppGraph.sync).defaultBookId(),
             books,

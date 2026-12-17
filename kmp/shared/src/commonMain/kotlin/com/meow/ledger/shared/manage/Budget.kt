@@ -1,6 +1,7 @@
 package com.meow.ledger.shared.manage
 
 import com.meow.ledger.shared.bills.TYPE_EXPENSE
+import com.meow.ledger.shared.bills.centsToYuan
 import com.meow.ledger.shared.bills.monthPeriod
 import com.meow.ledger.shared.bills.netPaid
 import com.meow.ledger.shared.bills.shiftMonth
@@ -8,6 +9,10 @@ import com.meow.ledger.shared.db.Bill
 import com.meow.ledger.shared.db.Budget
 import com.meow.ledger.shared.db.Cate_budget
 import com.meow.ledger.shared.db.MeowDatabase
+import com.meow.ledger.shared.network.SyncEngine
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 
 /** 样本提醒比例的缺省值：剩余 50% 时提醒（样本按剩余比例配置，不是已用比例）。 */
 const val DEFAULT_REMIND_RATE = 50L
@@ -56,7 +61,7 @@ data class BudgetView(
         else ((spent * 100 + effectiveTotal - 1) / effectiveTotal).coerceAtMost(999).toInt()
 }
 
-class BudgetRepository(private val db: MeowDatabase) {
+class BudgetRepository(private val db: MeowDatabase, private val sync: SyncEngine? = null) {
 
     /** yearMonth 形如 202611。已用只算支出，并扣掉退款，跳过不计入预算的账单。 */
     /** monthStartDate = null → 按 bookId 解析（账本不存在回退 1）。 */
@@ -127,11 +132,17 @@ class BudgetRepository(private val db: MeowDatabase) {
                 is_copy = isCopy?.let { if (it) 1L else 0L } ?: current?.is_copy ?: 0,
             ),
         )
-        return db.budgetQueries.selectOne(bookId, yearMonth).executeAsOneOrNull()
+        val row = db.budgetQueries.selectOne(bookId, yearMonth).executeAsOneOrNull()
+        if (row != null) {
+            if (current == null) enqueueCreate(row) else enqueueUpdate(row)
+        }
+        return row
     }
 
     /** 设置一个分类的预算。money 为 0 时清掉这个分类。 */
     fun saveCategory(yearMonth: Long, categoryId: Long, money: Long, bookId: Long = DEFAULT_BOOK_ID) {
+        val existed = db.budgetQueries.selectByMonth(bookId, yearMonth).executeAsList()
+            .any { it.member_cate_id == categoryId }
         db.budgetQueries.upsertCate(
             Cate_budget(
                 book_id = bookId,
@@ -141,17 +152,25 @@ class BudgetRepository(private val db: MeowDatabase) {
                 acf_money = 0,
             ),
         )
+        db.budgetQueries.selectByMonth(bookId, yearMonth).executeAsList().firstOrNull { it.member_cate_id == categoryId }?.let { row ->
+            if (!existed) enqueueCreateCate(row) else enqueueUpdateCate(row)
+        }
     }
 
     /** 删掉一个月的预算，含分类预算。 */
     fun clear(yearMonth: Long, bookId: Long = DEFAULT_BOOK_ID) {
+        val cates = db.budgetQueries.selectByMonth(bookId, yearMonth).executeAsList()
+        val budgetExists = db.budgetQueries.selectOne(bookId, yearMonth).executeAsOneOrNull() != null
         db.budgetQueries.deleteCatesOfMonth(bookId, yearMonth)
         db.budgetQueries.deleteOne(bookId, yearMonth)
+        cates.forEach { enqueueDeleteCate(bookId, yearMonth, it.member_cate_id) }
+        if (budgetExists) enqueueDelete(bookId, yearMonth)
     }
 
     /** 删掉一个月里某个分类的预算（Budget/DeleteBudgetCate）。 */
     fun removeCategory(yearMonth: Long, categoryId: Long, bookId: Long = DEFAULT_BOOK_ID) {
         db.budgetQueries.deleteCateOne(bookId, yearMonth, categoryId)
+        enqueueDeleteCate(bookId, yearMonth, categoryId)
     }
 
     /**
@@ -167,7 +186,14 @@ class BudgetRepository(private val db: MeowDatabase) {
         db.budgetQueries.selectByMonth(bookId, previous).executeAsList().forEach { cate ->
             db.budgetQueries.upsertCate(cate.copy(day = yearMonth, acf_money = 0))
         }
-        return db.budgetQueries.selectOne(bookId, yearMonth).executeAsOneOrNull()
+        val row = db.budgetQueries.selectOne(bookId, yearMonth).executeAsOneOrNull()
+        if (row != null) {
+            enqueueCreate(row)
+            db.budgetQueries.selectByMonth(bookId, yearMonth).executeAsList().forEach { cate ->
+                enqueueCreateCate(cate)
+            }
+        }
+        return row
     }
 
     /** 复制整年预算到目标年。已有总预算的目标月跳过，返回成功复制的月份数。 */
@@ -182,6 +208,8 @@ class BudgetRepository(private val db: MeowDatabase) {
             db.budgetQueries.deleteCatesOfMonth(bookId, toMonth)
             db.budgetQueries.upsert(source.copy(day = toMonth, acf_money = 0, is_copy = 1))
             cates.forEach { cate -> db.budgetQueries.upsertCate(cate.copy(day = toMonth, acf_money = 0)) }
+            enqueueCreate(source.copy(day = toMonth, acf_money = 0, is_copy = 1))
+            cates.forEach { cate -> enqueueCreateCate(cate.copy(day = toMonth, acf_money = 0)) }
             copied++
         }
         return copied
@@ -198,6 +226,9 @@ class BudgetRepository(private val db: MeowDatabase) {
      *
      * 总预算联动：分类结转额之和可能大于总预算剩余，此时把 `acf_money` 抬到
      * `分类结转之和 - 本月预算`，保证有效总预算不小于分类有效预算之和。
+     *
+     * 不入 sync_queue：`acf_money` 是服务端权威值，本地结转只是无后端时的近似；
+     * 回传本地重算的 acf_money 会污染服务端数据（见 UpdateBudget 的 acfMoney 取舍）。
      */
     /** monthStartDate = null → 按 bookId 解析。 */
     fun rolloverInto(sourceMonth: Long, bookId: Long = DEFAULT_BOOK_ID, monthStartDate: Int? = null): Budget? {
@@ -278,4 +309,77 @@ class BudgetRepository(private val db: MeowDatabase) {
 
     private fun refundsOf(bills: List<Bill>): Map<String, Long> =
         bills.associate { it.client_id to refundsOf(it.client_id) }
+
+    private fun enqueueWrite(path: String, payload: JsonObject, clientId: String) {
+        val engine = sync ?: return
+        engine.enqueue(path = path, method = "POST", payload = payload, clientId = clientId)
+    }
+
+    private fun enqueueCreate(row: Budget) {
+        enqueueWrite(
+            path = "Budget/CreateBudget",
+            payload = budgetPayload(row),
+            clientId = "budget-${row.book_id}-${row.day}",
+        )
+    }
+
+    private fun enqueueUpdate(row: Budget) {
+        enqueueWrite(
+            path = "Budget/UpdateBudget",
+            payload = budgetPayload(row),
+            clientId = "budget-${row.book_id}-${row.day}",
+        )
+    }
+
+    private fun budgetPayload(row: Budget) = buildJsonObject {
+        put("billsBookId", JsonPrimitive(row.book_id.toString()))
+        put("day", JsonPrimitive(row.day.toString()))
+        put("money", JsonPrimitive(centsToYuan(row.money)))
+        put("isRemind", JsonPrimitive(boolText(row.is_remind == 1L)))
+        put("remindRate", JsonPrimitive(rateText(row.remind_rate)))
+        put("carryDown", JsonPrimitive(boolText(row.carry_down == 1L)))
+        put("isCopy", JsonPrimitive(boolText(row.is_copy == 1L)))
+    }
+
+    private fun enqueueCreateCate(row: Cate_budget) {
+        enqueueWrite("Budget/CreateBudgetCate", categoryPayload(row), "budget-cate-${row.book_id}-${row.day}-${row.member_cate_id}")
+    }
+
+    private fun enqueueUpdateCate(row: Cate_budget) {
+        enqueueWrite("Budget/UpdateBudgetCate", categoryPayload(row), "budget-cate-${row.book_id}-${row.day}-${row.member_cate_id}")
+    }
+
+    private fun categoryPayload(row: Cate_budget) = buildJsonObject {
+        put("billsBookId", JsonPrimitive(row.book_id.toString()))
+        put("day", JsonPrimitive(row.day.toString()))
+        put("cateId", JsonPrimitive(row.member_cate_id.toString()))
+        put("money", JsonPrimitive(centsToYuan(row.money.coerceAtLeast(0))))
+    }
+
+    private fun enqueueDeleteCate(bookId: Long, day: Long, cateId: Long) {
+        enqueueWrite(
+            path = "Budget/DeleteBudgetCate",
+            payload = buildJsonObject {
+                put("billsBookId", JsonPrimitive(bookId.toString()))
+                put("day", JsonPrimitive(day.toString()))
+                put("cateId", JsonPrimitive(cateId.toString()))
+            },
+            clientId = "budget-cate-$bookId-$day-$cateId",
+        )
+    }
+
+    private fun enqueueDelete(bookId: Long, day: Long) {
+        enqueueWrite(
+            path = "Budget/DeleteBudget",
+            payload = buildJsonObject {
+                put("billsBookId", JsonPrimitive(bookId.toString()))
+                put("day", JsonPrimitive(day.toString()))
+            },
+            clientId = "budget-$bookId-$day",
+        )
+    }
+
+    private fun boolText(value: Boolean): String = if (value) "true" else "false"
+
+    private fun rateText(rate: Long): String = (rate.coerceIn(1, 100) / 100.0).toString()
 }
