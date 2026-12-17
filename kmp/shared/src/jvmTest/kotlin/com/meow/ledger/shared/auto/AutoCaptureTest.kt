@@ -170,6 +170,8 @@ class AutoTicketTest {
 
         val bill = repo.confirm(event)
         assertEquals(path, bill.images)
+        assertEquals(1L, bill.from_assets_id, "支出方向：扣转出账户")
+        assertEquals(0L, bill.to_assets_id)
     }
 
     @Test

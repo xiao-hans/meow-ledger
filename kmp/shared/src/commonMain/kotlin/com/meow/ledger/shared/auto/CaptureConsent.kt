@@ -31,3 +31,9 @@ fun decideCaptureConsent(
  * 「授权 intent 已发出」标记就不能再发一次，否则会出现两层同意对话框并丢结果。
  */
 fun shouldLaunchCaptureConsent(consentAlreadyLaunched: Boolean): Boolean = !consentAlreadyLaunched
+
+/**
+ * Android 15（API 35）起，系统默认可能只给「单个应用」的投影选择器；
+ * 截屏记账必须截整屏，所以要显式传 `createConfigForDefaultDisplay()`。
+ */
+fun needsDefaultDisplayConfig(sdkInt: Int): Boolean = sdkInt >= 35

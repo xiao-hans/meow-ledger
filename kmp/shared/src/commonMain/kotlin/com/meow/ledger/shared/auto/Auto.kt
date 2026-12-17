@@ -2,7 +2,9 @@ package com.meow.ledger.shared.auto
 
 import com.meow.ledger.shared.bills.TYPE_EXPENSE
 import com.meow.ledger.shared.bills.TYPE_INCOME
+import com.meow.ledger.shared.bills.TYPE_TRANSFER
 import com.meow.ledger.shared.bills.BillsRepository
+import com.meow.ledger.shared.bills.centsToYuan
 import com.meow.ledger.shared.bills.toCents
 import com.meow.ledger.shared.db.Auto_event
 import com.meow.ledger.shared.db.Bill
@@ -10,6 +12,10 @@ import com.meow.ledger.shared.db.MeowDatabase
 import com.meow.ledger.shared.db.Rule
 import com.meow.ledger.shared.manage.AccountRepository
 import com.meow.ledger.shared.network.SyncEngine
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlin.random.Random
 
 /** 通知识别、无障碍识别、截屏 OCR 三路采集。Web 没有系统级权限，输入是用户粘贴的文本。 */
@@ -188,8 +194,14 @@ data class PendingEdit(
     val money: Long,
     val desc: String,
     val memberCateId: Long,
-    /** null 表示沿用识别结果里的 `event.assets_id`。 */
+    /** 以下字段 null 表示「沿用识别结果」，保证既有调用点按位置传三个参数不受影响。 */
+    val type: Long? = null,
     val assetsId: Long? = null,
+    val toAssetsId: Long? = null,
+    val bookId: Long? = null,
+    val day: Long? = null,
+    val tagIds: String? = null,
+    val notInBudget: Boolean? = null,
 )
 
 /**
@@ -332,30 +344,36 @@ class AutoRepository(private val db: MeowDatabase, private val sync: SyncEngine?
     /**
      * 确认入账：写一笔账单，再把事件标成已入账。
      * 只允许由用户显式动作调用；批量通过走 [confirmAll]，绝不自动调用。
-     * edit 非空时用用户改过的金额/备注/分类覆盖识别结果。
+     *
+     * 余额与同步统一走 [BillsRepository.saveWithBalance]（支出扣 from、收入加 to、转账两头走），
+     * 不再直接 upsert，否则确认入账的账单不会改余额、也不会进同步队列。
+     * OCR 专属口径再补一条 `Bills/ImportBills`（ImportOcrBillsReq）入队，且只在本次新建账单时补一次。
      */
     fun confirm(event: Auto_event, memberId: Long = 0, edit: PendingEdit? = null): Bill {
         val money = edit?.money ?: event.money
         val desc = (edit?.desc ?: event.desc).ifBlank { event.merchant }
+        val type = edit?.type ?: event.type
         val cateId = edit?.memberCateId ?: event.member_cate_id
         val assetsId = edit?.assetsId ?: event.assets_id
-        val fromId = if (event.type == TYPE_INCOME) 0L else assetsId
-        val toId = if (event.type == TYPE_INCOME) assetsId else 0L
-        val day = dayOf(event.occurred_at)
+        val bookId = edit?.bookId?.takeIf { it >= 0 } ?: event.book_id
+        val day = edit?.day?.takeIf { it > 0 } ?: billDayOf(event.occurred_at)
+        val tagIds = edit?.tagIds ?: event.tag_ids
+        val notInBudget = edit?.notInBudget ?: false
+        val (fromId, toId) = assetsDirectionOf(type, assetsId, edit?.toAssetsId)
         val imagePaths = imagesOf(event.id).map { it.path }.filter { it.isNotBlank() }
         val bill = Bill(
             member_id = memberId,
             client_id = "auto-${event.hash}",
             money = money,
             refund_money = 0,
-            type = event.type,
+            type = type,
             exchange = 0,
-            book_id = event.book_id,
+            book_id = bookId,
             member_cate_id = cateId,
             currency = "CNY",
             day = day,
             desc = desc,
-            not_in_budget = 0,
+            not_in_budget = if (notInBudget) 1 else 0,
             images = imagePaths.joinToString(","),
             update_date = event.occurred_at,
             create_date = event.occurred_at,
@@ -364,7 +382,7 @@ class AutoRepository(private val db: MeowDatabase, private val sync: SyncEngine?
             from_assets_id = fromId,
             interest = 0,
             interest_reckon_type = 0,
-            tag_ids = event.tag_ids,
+            tag_ids = tagIds,
             source = billSourceOf(event.source),
             import_id = 0,
             repayment_day = 0,
@@ -375,11 +393,50 @@ class AutoRepository(private val db: MeowDatabase, private val sync: SyncEngine?
             installment_money = 0,
             installment_interest = 0,
         )
-        // 走统一余额入口；track = false 是因为下一行已有 ac_auto_confirm。
-        BillsRepository(db, sync).saveWithBalance(bill, track = false)
+        // 必须在写入前判断：写完后 selectOne 一定非空。
+        val existed = db.billQueries.selectOne(memberId, bill.client_id).executeAsOneOrNull() != null
+        // 走统一余额入口；track = false 是因为下一行已有 ac_auto_confirm；
+        // enqueue = false 是因为 OCR 确认只上报一条 Bills/ImportBills，避免同一笔被写两次。
+        BillsRepository(db, sync).saveWithBalance(bill, track = false, enqueue = false)
+        if (!existed) enqueueOcrImport(bill)
         db.autoQueries.upsert(event.copy(status = 1))
         AccountRepository(db, sync).track("ac_auto_confirm", "$desc|$money")
         return bill
+    }
+
+    /** `ImportOcrBillsReq { items: [ImportBillReq] }`：OCR 确认入账的专属上报口径。 */
+    private fun enqueueOcrImport(bill: Bill) {
+        val engine = sync ?: return
+        val payload = buildJsonObject {
+            putJsonArray("items") {
+                add(buildJsonObject {
+                    put("billsBookId", bill.book_id.toString())
+                    put("clientId", bill.client_id)
+                    put("currency", bill.currency)
+                    put("day", bill.day.toString())
+                    put("desc", bill.desc)
+                    put("exchange", "1")
+                    put("fromFundAccountId", bill.from_assets_id.toString())
+                    put("interest", "0")
+                    put("interestReckonType", "0")
+                    put("memberCateTitle", "")
+                    put("money", centsToYuan(bill.money))
+                    put("notInBudget", if (bill.not_in_budget == 1L) "true" else "false")
+                    put("source", bill.source.toString())
+                    put("tagIds", bill.tag_ids)
+                    putJsonArray("tags") {
+                        bill.tag_ids.split(',')
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .forEach { add(JsonPrimitive(it)) }
+                    }
+                    put("toFundAccountId", bill.to_assets_id.toString())
+                    put("type", bill.type.toString())
+                })
+            }
+        }
+        // 端点未注册或其它异常不能把确认入账整体打挂。
+        runCatching { engine.enqueue("Bills/ImportBills", "POST", payload, "import-${bill.client_id}") }
     }
 
     /** 忽略：不写账单，事件留着供查。 */
@@ -435,7 +492,8 @@ class AutoRepository(private val db: MeowDatabase, private val sync: SyncEngine?
     }
 }
 
-private fun dayOf(millis: Long): Long {
+/** 毫秒时间戳 → `yyyyMMdd` 整数 day（纯 UTC 日历换算，JVM 可测）。 */
+fun billDayOf(millis: Long): Long {
     val day = millis / 86_400_000
     val z = day + 719468
     val era = if (z >= 0) z else z - 146096
@@ -448,6 +506,14 @@ private fun dayOf(millis: Long): Long {
     val m = mp + if (mp < 10) 3 else -9
     val year = y + if (m <= 2) 1 else 0
     return year * 10000L + m * 100L + d
+}
+
+/** 收支转的账户方向：支出扣 from、收入加 to、转账两头。 */
+internal fun assetsDirectionOf(type: Long, assetsId: Long, toAssetsId: Long?): Pair<Long, Long> = when (type) {
+    TYPE_EXPENSE -> assetsId to 0L
+    TYPE_INCOME -> 0L to assetsId
+    TYPE_TRANSFER -> assetsId to (toAssetsId ?: 0L)
+    else -> assetsId to 0L
 }
 
 private fun currentTimeMillis(): Long = System.currentTimeMillis()

@@ -71,7 +71,13 @@ class BillsRepository(private val db: MeowDatabase, private val sync: SyncEngine
      * 同 client_id 视为编辑，先回滚旧影响再记新的，避免重复扣款。
      * `track` 为 false 时由调用方自行上报，避免同一次确认写两条行为。
      */
-    fun saveWithBalance(bill: Bill, track: Boolean = true) {
+    /**
+     * 保存账单并同步资产余额（余额唯一口径）。
+     *
+     * [enqueue] = false 时只写本地、不产生 `Bills/Create|Update` 同步项，
+     * 供「已有专属上报口径」的调用方（如 OCR 确认走 `Bills/ImportBills`）避免重复上报。
+     */
+    fun saveWithBalance(bill: Bill, track: Boolean = true, enqueue: Boolean = true) {
         // 本地优先：先落库，再异步入队。云端不可达不影响这一步的结果。
         // 同 client_id 已存在说明是编辑，走 Bills/Update；新账单走 Bills/Create。
         val old = db.billQueries.selectOne(bill.member_id, bill.client_id).executeAsOneOrNull()
@@ -81,7 +87,7 @@ class BillsRepository(private val db: MeowDatabase, private val sync: SyncEngine
             applyAssetDeltas(db, bill)
         }
         if (track) AccountRepository(db, sync).track("ac_add_bill", "${bill.client_id}|${bill.money}|${bill.type}")
-        enqueueBillWrite(if (old != null) "Bills/Update" else "Bills/Create", bill)
+        if (enqueue) enqueueBillWrite(if (old != null) "Bills/Update" else "Bills/Create", bill)
     }
 
     /**
