@@ -49,45 +49,83 @@ class PlanRepository(private val db: MeowDatabase) {
         count: Int = 12,
         interest: Long = 0,
         deductionAssetId: Long = DEFAULT_ASSET_ID,
+        interestType: Long = 0,
+        remainderProcessType: Long = 0,
+        bookId: Long = DEFAULT_BOOK_ID,
+        memberCateId: Long = 9,
+        desc: String = "",
+        tagIds: String = "",
+        startDate: Long = 0,
+        notInBudget: Boolean = false,
     ): Installment_plan {
         val now = currentTimeMillis()
         val periods = count.coerceIn(1, 360)
+        val interestWay = interestType.coerceIn(0L, 2L)
+        val remainderWay = remainderProcessType.coerceIn(0L, 6L)
+        val planStart = if (startDate > 0) startDate else now
         val row = Installment_plan(
             id = newId("i"),
             member_id = LOCAL_MEMBER_ID,
             name = name.ifBlank { "消费分期" },
             deduction_asset_id = deductionAssetId,
-            start_date = now,
+            start_date = planStart,
             money = money,
             total_count = periods.toLong(),
             executed_count = 0,
             interest = interest,
-            interest_type = 0,
-            remainder_process_type = 0,
+            interest_type = interestWay,
+            remainder_process_type = remainderWay,
             remaining_money = money,
             remaining_interest = interest,
-            next_execute_date = now,
-            book_id = DEFAULT_BOOK_ID,
-            member_cate_id = 9,
-            not_in_budget = 0,
-            desc = "",
+            next_execute_date = planStart,
+            book_id = bookId,
+            member_cate_id = memberCateId,
+            not_in_budget = if (notInBudget) 1 else 0,
+            desc = desc.trim(),
             images = "",
-            tag_ids = "",
+            tag_ids = tagIds.trim(),
             status = INSTALLMENT_ACTIVE,
             create_time = now,
             update_time = now,
         )
         db.planQueries.upsert(row)
         val perPeriod = money / periods
-        val perInterest = interest / periods
+        val remainder = money - perPeriod * periods
+        val extra = when (remainderWay) {
+            1L, 3L, 5L -> 0
+            2L, 4L, 6L -> periods - 1
+            else -> -1
+        }
+        if (interestWay == 1L) {
+            var left = interest
+            repeat(periods) { index ->
+                val share = if (index == 0) left else 0
+                left -= share
+                db.planQueries.upsertInstallmentItem(
+                    Installment_item(
+                        id = "${row.id}_${index + 1}",
+                        plan_id = row.id,
+                        num = (index + 1).toLong(),
+                        money = perPeriod + if (index == extra) remainder else 0,
+                        interest = share,
+                        status = 0,
+                        execute_date = 0,
+                    ),
+                )
+            }
+            return row
+        }
+        val interestIndex = if (interestWay == 2L) periods - 1 else -1
+        val baseInterest = if (interestWay == 0L) interest / periods else 0
+        val interestRemainder = if (interestWay == 0L) interest - baseInterest * periods else 0
         repeat(periods) { index ->
             db.planQueries.upsertInstallmentItem(
                 Installment_item(
                     id = "${row.id}_${index + 1}",
                     plan_id = row.id,
                     num = (index + 1).toLong(),
-                    money = perPeriod,
-                    interest = perInterest,
+                    money = perPeriod + if (index == extra) remainder else 0,
+                    interest = if (index == interestIndex) interest else baseInterest + if (index == periods - 1) interestRemainder else 0,
                     status = 0,
                     execute_date = 0,
                 ),
@@ -213,6 +251,14 @@ class PlanRepository(private val db: MeowDatabase) {
     fun archiveSavePlan(id: String): Save_plan? {
         val old = savePlan(id) ?: return null
         val row = old.copy(archived = 1, update_time = currentTimeMillis())
+        db.planQueries.upsertSavePlan(row)
+        return row
+    }
+
+    /** 恢复：把归档计划放回进行中列表，不动状态、金额与存入记录。 */
+    fun unarchiveSavePlan(id: String): Save_plan? {
+        val old = savePlan(id) ?: return null
+        val row = old.copy(archived = 0, update_time = currentTimeMillis())
         db.planQueries.upsertSavePlan(row)
         return row
     }

@@ -78,6 +78,26 @@ class PlanBoundaryTest {
         assertEquals(1L, repo.savePlan(plan.id)!!.archived)
     }
 
+    @Test
+    fun unarchiveRestoresPlanWithoutTouchingMoneyOrItems() {
+        val repo = repo()
+        val plan = repo.saveSavePlan("教育金", 100_000)!!
+        repo.addSaveItem(plan.id, 6_000)
+        val done = repo.grantSavePlan(plan.id)!!
+        repo.archiveSavePlan(plan.id)
+        val restored = repo.unarchiveSavePlan(plan.id)!!
+        assertEquals(0L, restored.archived)
+        assertEquals(done.status, restored.status)
+        assertEquals(6_000L, restored.saved_money)
+        assertEquals(1, repo.saveItems(plan.id).size)
+        assertTrue(repo.savePlans().any { it.id == plan.id })
+    }
+
+    @Test
+    fun unarchiveMissingPlanReturnsNull() {
+        assertNull(repo().unarchiveSavePlan("missing"))
+    }
+
     // ---------- M12 消费分期 ----------
 
     @Test
@@ -125,5 +145,94 @@ class PlanBoundaryTest {
         repo.deleteInstallment(plan.id)
         assertNull(repo.installment(plan.id))
         assertTrue(repo.installmentItems(plan.id).isEmpty())
+    }
+
+    @Test
+    fun legacySplitKeepsRemainderOutOfItems() {
+        val repo = repo()
+        val plan = repo.createInstallment("手机", 100, count = 3)
+        assertEquals(listOf(33L, 33L, 33L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.money })
+        assertEquals(100L, plan.remaining_money)
+    }
+
+    @Test
+    fun remainderGoesToTheFirstPeriod() {
+        val repo = repo()
+        val plan = repo.createInstallment("手机", 100, count = 3, remainderProcessType = 1)
+        assertEquals(listOf(34L, 33L, 33L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.money })
+        assertEquals(100L, plan.remaining_money)
+    }
+
+    @Test
+    fun remainderGoesToTheLastPeriod() {
+        val repo = repo()
+        val plan = repo.createInstallment("手机", 100, count = 3, remainderProcessType = 2)
+        assertEquals(listOf(33L, 33L, 34L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.money })
+    }
+
+    @Test
+    fun roundedWaysMatchTheirFirstLastPair() {
+        val repo = repo()
+        val first = repo.createInstallment("首期", 100, count = 3, remainderProcessType = 1)
+        val last = repo.createInstallment("末期", 100, count = 3, remainderProcessType = 5)
+        assertEquals(
+            repo.installmentItems(first.id).sortedBy { it.num }.map { it.money },
+            repo.installmentItems(last.id).sortedBy { it.num }.map { it.money },
+        )
+    }
+
+    @Test
+    fun interestAllInFirstPeriod() {
+        val repo = repo()
+        val plan = repo.createInstallment("手机", 100, count = 3, interest = 30, interestType = 1)
+        assertEquals(listOf(30L, 0L, 0L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.interest })
+        assertEquals(30L, plan.remaining_interest)
+    }
+
+    @Test
+    fun interestAllInLastPeriod() {
+        val repo = repo()
+        val plan = repo.createInstallment("手机", 100, count = 3, interest = 30, interestType = 2)
+        assertEquals(listOf(0L, 0L, 30L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.interest })
+    }
+
+    @Test
+    fun interestIsSpreadByDefault() {
+        val repo = repo()
+        val plan = repo.createInstallment("手机", 100, count = 3, interest = 30)
+        assertEquals(listOf(10L, 10L, 10L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.interest })
+        assertEquals(30L, plan.remaining_interest)
+    }
+
+    @Test
+    fun createStoresTheNewFields() {
+        val repo = repo()
+        val plan = repo.createInstallment(
+            "装修", 100000, bookId = 2, memberCateId = 3, notInBudget = true,
+            desc = " 装修 ", tagIds = " 1,2 ", startDate = 1735660800000,
+        )
+        assertEquals(2L, plan.book_id)
+        assertEquals(3L, plan.member_cate_id)
+        assertEquals(1L, plan.not_in_budget)
+        assertEquals("装修", plan.desc)
+        assertEquals("1,2", plan.tag_ids)
+        assertEquals(1735660800000L, plan.start_date)
+        assertEquals(1735660800000L, plan.next_execute_date)
+    }
+
+    @Test
+    fun outOfRangeWaysAreClamped() {
+        val repo = repo()
+        val plan = repo.createInstallment("手机", 100, interestType = 9, remainderProcessType = 99)
+        assertEquals(2L, plan.interest_type)
+        assertEquals(6L, plan.remainder_process_type)
+    }
+
+    @Test
+    fun zeroMoneyDoesNotCrash() {
+        val repo = repo()
+        val plan = repo.createInstallment("手机", 0, count = 3)
+        assertEquals(listOf(0L, 0L, 0L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.money })
+        assertEquals(0L, plan.remaining_money)
     }
 }

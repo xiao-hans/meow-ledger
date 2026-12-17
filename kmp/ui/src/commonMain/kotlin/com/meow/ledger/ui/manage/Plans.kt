@@ -17,11 +17,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,10 +108,15 @@ private fun InstallmentList(repo: PlanRepository, onOpen: (String) -> Unit, onBa
 @Composable
 private fun InstallmentEdit(repo: PlanRepository, onBack: () -> Unit) {
     val palette = LocalPalette.current
-    var name by remember { mutableStateOf("") }
-    var money by remember { mutableStateOf("") }
-    var count by remember { mutableStateOf("12") }
-    var interest by remember { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var money by rememberSaveable { mutableStateOf("") }
+    var count by rememberSaveable { mutableStateOf("12") }
+    var interest by rememberSaveable { mutableStateOf("") }
+    var interestType by rememberSaveable { mutableStateOf(0L) }
+    var remainderProcessType by rememberSaveable { mutableStateOf(0L) }
+    var desc by rememberSaveable { mutableStateOf("") }
+    var tagIds by rememberSaveable { mutableStateOf("") }
+    var notInBudget by rememberSaveable { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().background(palette.appBg)) {
         BackHeader("新建分期", onBack)
@@ -120,6 +128,28 @@ private fun InstallmentEdit(repo: PlanRepository, onBack: () -> Unit) {
             Field("金额（元）", money, { money = it }, "0.00")
             Field("期数（2-60）", count, { count = it.filter(Char::isDigit).take(2) }, "12")
             Field("利息（元，可选）", interest, { interest = it }, "0.00")
+            Field("备注", desc, { desc = it }, "可选")
+            Field("标签 ID（逗号分隔）", tagIds, { tagIds = it }, "1,2")
+            Text("利息分摊", color = palette.textSecondary, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChoiceChip("按期", interestType == 0L) { interestType = 0 }
+                ChoiceChip("首期", interestType == 1L) { interestType = 1 }
+                ChoiceChip("末期", interestType == 2L) { interestType = 2 }
+            }
+            Text("余数处理", color = palette.textSecondary, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0L to "不计", 1L to "首期", 2L to "末期", 3L to "首期(舍入)", 4L to "末期(舍入)", 5L to "首期(四舍五入)", 6L to "末期(四舍五入)").forEach { (value, label) ->
+                    ChoiceChip(label, remainderProcessType == value) { remainderProcessType = value }
+                }
+            }
+            Row(Modifier.clickable { notInBudget = !notInBudget }, verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = notInBudget,
+                    onCheckedChange = { notInBudget = it },
+                    colors = CheckboxDefaults.colors(checkedColor = palette.brand, uncheckedColor = palette.textSecondary),
+                )
+                Text("不计入预算", color = palette.textPrimary, fontSize = 13.sp)
+            }
             if (error.isNotEmpty()) Text(error, color = palette.danger, fontSize = 12.sp)
         }
         Box(Modifier.padding(16.dp)) {
@@ -128,7 +158,11 @@ private fun InstallmentEdit(repo: PlanRepository, onBack: () -> Unit) {
                 val periods = count.toIntOrNull() ?: 0
                 if (cents == null || cents <= 0) { error = "请填写大于 0 的金额"; return@ActionButton }
                 if (periods !in 2..60) { error = "期数要在 2 到 60 之间"; return@ActionButton }
-                repo.createInstallment(name, cents, periods, toCents(interest) ?: 0)
+                repo.createInstallment(
+                    name, cents, periods, toCents(interest) ?: 0,
+                    interestType = interestType, remainderProcessType = remainderProcessType,
+                    desc = desc, tagIds = tagIds, notInBudget = notInBudget,
+                )
                 onBack()
             }
         }
@@ -152,6 +186,10 @@ private fun InstallmentDetail(repo: PlanRepository, id: String, onBack: () -> Un
             GlassCard {
                 Text("总额 ${centsToYuan(plan.money)} 元 · 利息 ${centsToYuan(plan.interest)} 元", color = palette.textPrimary, fontSize = 14.sp)
                 Text("剩余 ${centsToYuan(plan.remaining_money)} 元", color = palette.textSecondary, fontSize = 12.sp)
+                Text("账本 ${plan.book_id} · 分类 ${plan.member_cate_id}", color = palette.textSecondary, fontSize = 12.sp)
+                if (plan.desc.isNotEmpty()) Text(plan.desc, color = palette.textSecondary, fontSize = 12.sp)
+                if (plan.tag_ids.isNotEmpty()) Text("标签 ${plan.tag_ids}", color = palette.textSecondary, fontSize = 12.sp)
+                if (plan.not_in_budget == 1L) Text("不计入预算", color = palette.textSecondary, fontSize = 12.sp)
             }
             items.forEach { PeriodRow(it) }
         }
@@ -316,11 +354,20 @@ private fun SavePlanDetail(repo: PlanRepository, id: String, onOpen: (String) ->
         }
         when {
             confirm.isNotEmpty() -> ConfirmBar(
-                text = if (confirm == "archive") "归档后不再出现在进行中。" else "删除计划会一并删掉存入记录。",
+                text = when (confirm) {
+                    "archive" -> "归档后不再出现在进行中。"
+                    "restore" -> "恢复后计划会重新出现在进行中。"
+                    else -> "删除计划会一并删掉存入记录。"
+                },
                 onCancel = { confirm = "" },
                 onConfirm = {
-                    if (confirm == "archive") repo.archiveSavePlan(id) else repo.deleteSavePlan(id)
-                    onBack()
+                    when (confirm) {
+                        "archive" -> repo.archiveSavePlan(id)
+                        "restore" -> repo.unarchiveSavePlan(id)
+                        else -> repo.deleteSavePlan(id)
+                    }
+                    if (confirm == "restore") version += 1 else onBack()
+                    confirm = ""
                 },
             )
             adding -> Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -339,11 +386,12 @@ private fun SavePlanDetail(repo: PlanRepository, id: String, onOpen: (String) ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.weight(1f)) { ActionButton("编辑", true) { onOpen("save-plan-edit:$id") } }
                     Box(Modifier.weight(1f)) {
-                        ActionButton(if (plan.archived == 0L) "归档" else "删除", true) {
-                            confirm = if (plan.archived == 0L) "archive" else "delete"
+                        ActionButton(if (plan.archived == 0L) "归档" else "恢复", true) {
+                            confirm = if (plan.archived == 0L) "archive" else "restore"
                         }
                     }
                 }
+                if (plan.archived != 0L) ActionButton("删除", true) { confirm = "delete" }
             }
         }
     }
