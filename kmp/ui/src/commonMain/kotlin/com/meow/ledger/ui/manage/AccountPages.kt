@@ -151,9 +151,13 @@ private fun AccountHome(
     }
     ActionButton("以本机身份登录", true) { account.loginByDevice(); version += 1; onNotice("已用本机身份登录") }
     if (profile.bind_type.isNotBlank()) {
-        if (confirm) ConfirmBar("解除绑定？登录状态还在，只是不再关联 ${profile.bind_type}。", { confirm = false }, {
-            account.unbind(); confirm = false; version += 1; onNotice("已解除绑定")
-        }, "解除")
+        if (confirm) DangerConfirmDialog(
+            title = "解除绑定？",
+            message = "登录状态还在，只是不再关联 ${profile.bind_type}。",
+            confirmLabel = "解除",
+            onConfirm = { account.unbind(); confirm = false; version += 1; onNotice("已解除绑定") },
+            onDismiss = { confirm = false },
+        )
         else ActionButton("解除绑定", true) { confirm = true }
     }
 }
@@ -266,17 +270,23 @@ private fun BackupHome(database: MeowDatabase, onBack: () -> Unit, onNotice: (St
             Text("待恢复：$pendingName", color = palette.textPrimary)
             Text("版本 ${preview.version} · ${preview.bills} 笔账单 · ${preview.books} 个账本 · ${preview.categories} 个分类 · 共 ${preview.rows} 行", color = palette.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
         }
-        ConfirmBar("恢复这份备份？当前全部数据会被替换；恢复前的备份会自动导出，建议先保存。", { pending = null; pendingText = "" }, {
-            val before = runCatching { backup.restore(pendingText) }.getOrElse {
-                onNotice("恢复失败：${it.message ?: "数据没有改动"}")
+        DangerConfirmDialog(
+            title = "恢复这份备份？",
+            message = "当前全部数据会被替换；恢复前的备份会自动导出，建议先保存。",
+            confirmLabel = "恢复",
+            onConfirm = {
+                val before = runCatching { backup.restore(pendingText) }.getOrElse {
+                    onNotice("恢复失败：${it.message ?: "数据没有改动"}")
+                    pending = null
+                    return@DangerConfirmDialog
+                }
+                showText = before.previousBackup
+                onNotice("已恢复 ${before.preview.bills} 笔账单。恢复前的数据已显示在下方，请复制保存")
                 pending = null
-                return@ConfirmBar
-            }
-            showText = before.previousBackup
-            onNotice("已恢复 ${before.preview.bills} 笔账单。恢复前的数据已显示在下方，请复制保存")
-            pending = null
-            pendingText = ""
-        }, "恢复")
+                pendingText = ""
+            },
+            onDismiss = { pending = null; pendingText = "" },
+        )
     }
 }
 
@@ -294,7 +304,7 @@ private fun ImportLogHome(
     BackHeader("导入账单", onBack)
     Text("这里只登记导入记录。每行算一笔，账单正文原样留存，删除记录不会删账单。", color = LocalPalette.current.textSecondary)
     ActionButton("导入新账单", true) { onOpen("import") }
-    if (rows.isEmpty()) Empty("还没有导入记录", "选择一份 CSV 或粘贴账单就能登记")
+    if (rows.isEmpty()) Empty("还没有导入记录", "选择一份 CSV 或粘贴账单就能登记", "去导入") { onOpen("import") }
     rows.forEach { row ->
         GlassCard(onClick = { onOpen("import:${row.id}") }) {
             Text(row.name, color = LocalPalette.current.textPrimary)
@@ -402,12 +412,18 @@ private fun LockHome(settings: SettingsStore, onBack: () -> Unit, onNotice: (Str
                 onNotice("已关闭生物识别，仅用口令")
             }
         }
-        if (confirm) ConfirmBar("关闭应用锁？下次打开不再需要口令。", { confirm = false }, {
-            settings.setText(KEY_APP_LOCK, "")
-            confirm = false
-            version += 1
-            onNotice("应用锁已关闭")
-        }, "关闭")
+        if (confirm) DangerConfirmDialog(
+            title = "关闭应用锁？",
+            message = "下次打开不再需要口令。",
+            confirmLabel = "关闭",
+            onConfirm = {
+                settings.setText(KEY_APP_LOCK, "")
+                confirm = false
+                version += 1
+                onNotice("应用锁已关闭")
+            },
+            onDismiss = { confirm = false },
+        )
         else ActionButton("关闭应用锁", true) { confirm = true }
     }
 }

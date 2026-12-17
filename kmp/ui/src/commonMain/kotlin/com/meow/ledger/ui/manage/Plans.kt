@@ -17,9 +17,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -208,6 +210,7 @@ private fun InstallmentDetail(repo: PlanRepository, id: String, onBack: () -> Un
                     if (confirm == "payoff") { repo.payOff(id); version += 1 } else { repo.deleteInstallment(id); onBack() }
                     confirm = ""
                 },
+                danger = true,
             )
         }
     }
@@ -369,6 +372,8 @@ private fun SavePlanDetail(repo: PlanRepository, id: String, onOpen: (String) ->
                     if (confirm == "restore") version += 1 else onBack()
                     confirm = ""
                 },
+                // 归档与恢复都可逆，只有删除是真危险操作。
+                danger = confirm != "archive" && confirm != "restore",
             )
             adding -> Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.weight(1f)) { ActionButton("取消", true) { adding = false } }
@@ -515,13 +520,25 @@ internal fun ConfirmBar(
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
     confirmLabel: String = "确认",
+    danger: Boolean = false,
 ) {
     val palette = LocalPalette.current
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(text, color = palette.danger, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.weight(1f)) { ActionButton("取消", true, onCancel) }
-            Box(Modifier.weight(1f)) { ActionButton(confirmLabel, true, onConfirm) }
+            if (danger) {
+                // 危险操作的确认键用 danger token，不用品牌色冒充警告色（§6.10）。
+                Box(Modifier.weight(1f)) {
+                    TextButton(
+                        onClick = onConfirm,
+                        colors = ButtonDefaults.textButtonColors(contentColor = palette.danger),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(confirmLabel) }
+                }
+            } else {
+                Box(Modifier.weight(1f)) { ActionButton(confirmLabel, true, onConfirm) }
+            }
         }
     }
 }

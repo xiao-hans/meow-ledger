@@ -202,7 +202,7 @@ private fun FixedForm(repository: FixedBillRepository, id: String, onBack: () ->
             repository.delete(existing.id)
             AppGraph.permissionHost?.rescheduleReminders()
             onBack()
-        }, "删除")
+        }, "删除", danger = true)
         else ActionButton("删除周期账", true) { confirm = true }
     }
 }
