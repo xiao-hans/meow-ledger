@@ -65,6 +65,7 @@ class BooksDefaultTest {
         val books = BookRepository(MeowDatabase(driver))
         assertEquals(DEFAULT_BOOK_ID, books.defaultBookId())
         books.ensureDefault()
+        books.create("默认回退测试", 1, 1, id = 9L)
         books.setDefault(9L)
         assertEquals(9L, books.defaultBookId())
     }

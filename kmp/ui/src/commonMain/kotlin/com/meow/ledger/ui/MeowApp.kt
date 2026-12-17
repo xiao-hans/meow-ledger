@@ -185,7 +185,7 @@ private fun MainApp(
     var minePage by rememberSaveable {
         mutableStateOf(
             when (target.kind) {
-                DeepLinkTarget.Kind.SCAN -> "book-join"
+                DeepLinkTarget.Kind.SCAN, DeepLinkTarget.Kind.SCAN_RESULT -> "book-join"
                 DeepLinkTarget.Kind.PAYMENT -> ""
                 DeepLinkTarget.Kind.WEBVIEW -> "help"
                 DeepLinkTarget.Kind.QQ_AUTH -> "qq-login"
@@ -669,7 +669,7 @@ private fun applyTarget(
         DeepLinkTarget.Kind.CAPTURE -> { setTab(3); setAutoPage("pending") }
         // 截屏结果通知只回待确认队列，不再拉起授权。
         DeepLinkTarget.Kind.PENDING -> { setTab(3); setAutoPage("pending") }
-        DeepLinkTarget.Kind.SCAN -> { setTab(4); setMinePage("book-join") }
+        DeepLinkTarget.Kind.SCAN, DeepLinkTarget.Kind.SCAN_RESULT -> { setTab(4); setMinePage("book-join") }
         DeepLinkTarget.Kind.PAYMENT -> {
             setTab(4)
             setMinePage("")
@@ -810,7 +810,17 @@ private fun MinePages(
         page == "search" -> SearchPage(ExchangeRepository(database), books, onOpenBill, onBack)
         page == "batch" -> BatchPage(onBack)
         page == "export" || page == "import" || page.startsWith("import:") -> ExchangePage(ExchangeRepository(database), AccountRepository(database, AppGraph.sync), page, onOpen, onBack)
-        page.startsWith("book") -> BooksPage(BookRepository(database), page, onOpen, onBack)
+        page.startsWith("book") -> BooksPage(
+            BookRepository(database),
+            page,
+            onOpen,
+            onBack,
+            onScan = {
+                AppGraph.permissionHost?.openScan { code -> AppGraph.scanResult = code }
+            },
+            scannedCode = AppGraph.scanResult,
+            onConsumeScannedCode = { AppGraph.scanResult = null },
+        )
         page.startsWith("asset") -> AssetsPage(AssetRepository(database), page, onOpen, onBack, onLedgerChanged, onCompose)
         page.startsWith("categor") || page.startsWith("tag") -> CatalogPage(
             CatalogRepository(database),

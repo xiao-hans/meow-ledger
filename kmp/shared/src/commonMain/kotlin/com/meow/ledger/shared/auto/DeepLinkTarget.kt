@@ -24,6 +24,8 @@ data class DeepLinkTarget(
         MAIN,
         PERMISSION,
         SCAN,
+        /** 扫码结果已回填：只导航到「加入账本」，不再拉起扫码器（否则会立刻二次弹扫码）。 */
+        SCAN_RESULT,
         WEBVIEW,
         TICKET,
         CAPTURE,

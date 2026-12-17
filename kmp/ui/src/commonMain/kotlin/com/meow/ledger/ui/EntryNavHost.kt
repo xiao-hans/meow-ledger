@@ -67,8 +67,14 @@ interface EntryHost {
     /** 对未开启项按序引导；实现方维护索引，用户返回后继续下一项。 */
     fun startGuidedSettings()
 
-    /** 扫码：优先系统扫码组件，不可用时返回兜底文案。 */
-    fun openScan(): String
+    /**
+     * 扫码：启动系统扫码组件，识别到邀请码后由 [onResult] 回填到当前输入框。
+     * 旧实现只返回状态文案，扫码结果被丢弃；这里默认保持旧行为，Android 入口覆盖。
+     */
+    fun openScan(onResult: (String) -> Unit = {}): String {
+        onResult("")
+        return "没有可用的扫码组件，请手动粘贴邀请码"
+    }
 
     /**
      * 外部网页：仅在 [allowed] 为 true 时用 ACTION_VIEW 打开；
@@ -171,7 +177,7 @@ fun EntryNavHost(
         // 平台侧的每个系统动作都自行兜底；这里再包一层，防御第三方实现抛异常。
         banner = runCatching {
             when (initialTarget.kind) {
-                DeepLinkTarget.Kind.SCAN -> host.openScan()
+                DeepLinkTarget.Kind.SCAN -> host.openScan { AppGraph.scanResult = it }
                 DeepLinkTarget.Kind.WEBVIEW -> {
                     val url = initialTarget.url.ifBlank { DEFAULT_WEBVIEW_URL }
                     host.openWebView(url, isAllowedWebViewUrl(url))

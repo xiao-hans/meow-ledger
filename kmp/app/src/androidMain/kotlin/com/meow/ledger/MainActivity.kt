@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +52,8 @@ class MainActivity : ComponentActivity() {
     private var lastExternalImage: String? = null
     /** 首次引导主动拉起 runtime 弹窗；其回调处理完即放行，页内单项申请不触发。 */
     private var introRuntimeLaunched = false
+    private lateinit var scanLauncher: ActivityResultLauncher<Intent>
+    private var pendingScanResult: ((String) -> Unit)? = null
 
     private val requestPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -66,6 +69,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        scanLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val code = result.data?.getStringExtra("code") ?: result.data?.dataString
+            if (result.resultCode == RESULT_OK && !code.isNullOrBlank()) handleScannedCode(code)
+        }
         gateway = AndroidPermissionGateway(this)
         permissionIntroState.value = SettingsStore(AppGraph.database).flag(KEY_PERMISSION_INTRO_SHOWN, false)
         permissions.value = gateway.statuses().map(::toItem)
@@ -136,17 +143,16 @@ class MainActivity : ComponentActivity() {
                 openNextGuidedSetting()
             }
 
-            /** 没有内置扫码组件：尝试系统扫码，失败落到账本的「加入账本」邀请码输入框。 */
-            override fun openScan(): String = runCatching {
-                val scan = Intent("com.google.zxing.client.android.SCAN")
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (scan.resolveActivity(packageManager) == null) {
-                    "没有可用的扫码组件，已打开「加入账本」，可直接粘贴邀请码。"
-                } else {
-                    startActivity(scan)
+            /** 没有内置扫码组件：尝试系统扫码，结果通过回调回填「加入账本」输入框。 */
+            override fun openScan(onResult: (String) -> Unit): String {
+                pendingScanResult = onResult
+                return runCatching {
+                    scanLauncher.launch(
+                        Intent("com.google.zxing.client.android.SCAN").addCategory(Intent.CATEGORY_DEFAULT),
+                    )
                     "已打开系统扫码；也可以在「加入账本」粘贴邀请码。"
-                }
-            }.getOrDefault("扫码组件不可用，已打开「加入账本」粘贴邀请码。")
+                }.getOrDefault("没有可用的扫码应用，请手动粘贴邀请码")
+            }
 
             /**
              * 外部网页：先由 shared 的白名单纯函数校验，再决定能否 ACTION_VIEW。
@@ -460,6 +466,14 @@ class MainActivity : ComponentActivity() {
         permissionIntroState.value = true
     }
 
+    private fun handleScannedCode(code: String) {
+        pendingScanResult?.invoke(code.trim())
+        pendingScanResult = null
+        com.meow.ledger.ui.AppGraph.scanResult = code.trim()
+        // 只导航，不再走 SCAN 目标：SCAN 会让入口壳重新拉起扫码器，用户会陷在扫码界面。
+        target.value = DeepLinkTarget(DeepLinkTarget.Kind.SCAN_RESULT, launchId = ++launchSeq)
+    }
+
     private fun toItem(status: PermissionStatus): PermissionItem =
         PermissionItem(
             key = status.key,
@@ -475,6 +489,9 @@ class MainActivity : ComponentActivity() {
     private fun targetFrom(intent: Intent?): DeepLinkTarget {
         launchSeq++
         val id = launchSeq
+        if (intent?.component?.className?.endsWith("ScanCodeActivity") == true) {
+            return DeepLinkTarget(DeepLinkTarget.Kind.MAIN, launchId = id)
+        }
         if (ExternalImageIntake.extract(intent) != null) {
             return DeepLinkTarget(DeepLinkTarget.Kind.PENDING, launchId = id)
         }

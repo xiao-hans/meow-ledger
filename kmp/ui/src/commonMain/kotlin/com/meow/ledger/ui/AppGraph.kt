@@ -1,5 +1,8 @@
 package com.meow.ledger.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import app.cash.sqldelight.db.SqlDriver
 import com.meow.ledger.shared.db.MeowDatabase
 import com.meow.ledger.shared.network.MeowApi
@@ -20,4 +23,7 @@ object AppGraph {
 
     /** 平台权限入口；app 启动时注入，供「我的」与功能页按需查询/申请。 */
     var permissionHost: EntryHost? = null
+
+    /** 扫码识别到的邀请码；由平台侧回填，加入账本页读取后立即清空。 */
+    var scanResult: String? by mutableStateOf(null)
 }
