@@ -126,7 +126,7 @@ private fun MainApp(
     val today = (now.year * 10000 + now.monthNumber * 100 + now.dayOfMonth).toLong()
     remember(AppGraph.database) { ensureLedgerDefaults(AppGraph.database) }
     val repository = BillsRepository(AppGraph.database, AppGraph.sync)
-    val bookRepository = BookRepository(AppGraph.database)
+    val bookRepository = BookRepository(AppGraph.database, AppGraph.sync)
     var revision by remember { mutableIntStateOf(0) }
     var selectedBookId by rememberSaveable { mutableStateOf(bookRepository.defaultBookId()) }
     val monthStartDate = remember(revision, selectedBookId) { bookRepository.monthStartDate(selectedBookId) }
@@ -816,7 +816,7 @@ private fun MinePages(
         page.startsWith("budget") -> BudgetPage(
             BudgetRepository(database),
             month,
-            selectedBookId.takeIf { it != 0L } ?: BookRepository(database).defaultBookId(),
+            selectedBookId.takeIf { it != 0L } ?: BookRepository(database, AppGraph.sync).defaultBookId(),
             books,
             page,
             onOpen,
@@ -832,7 +832,7 @@ private fun MinePages(
         page == "export" || page == "import" || page.startsWith("import:") -> ExchangePage(
             ExchangeRepository(database, AppGraph.sync),
             AccountRepository(database, AppGraph.sync),
-            BookRepository(database),
+            BookRepository(database, AppGraph.sync),
             AssetRepository(database),
             CategoryRepository(database),
             TagRepository(database),
@@ -842,7 +842,7 @@ private fun MinePages(
             onOpenBills = { onOpen("batch") },
         )
         page.startsWith("book") -> BooksPage(
-            BookRepository(database),
+            BookRepository(database, AppGraph.sync),
             page,
             onOpen,
             onBack,
@@ -858,7 +858,7 @@ private fun MinePages(
             page,
             onOpen,
             onBack,
-            bookId = BookRepository(database).defaultBookId(),
+            bookId = BookRepository(database, AppGraph.sync).defaultBookId(),
         )
         page.startsWith("fixed") -> FixedBillsPage(FixedBillRepository(database), page, onOpen, onBack)
         page.startsWith("installment") || page.startsWith("save-plan") -> PlansPage(PlanRepository(database), page, onOpen, onBack)

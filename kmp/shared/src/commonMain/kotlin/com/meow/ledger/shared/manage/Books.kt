@@ -4,8 +4,12 @@ import com.meow.ledger.shared.db.Bill_book
 import com.meow.ledger.shared.db.MeowDatabase
 import com.meow.ledger.shared.db.Member_book
 import com.meow.ledger.shared.bills.normalizeMonthStartDate
+import com.meow.ledger.shared.network.SyncEngine
 import kotlin.math.abs
 import com.meow.ledger.shared.db.User_setting
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 
 private fun currentTimeMillis(): Long = System.currentTimeMillis()
 
@@ -32,7 +36,7 @@ val BOOK_ICONS = listOf(
 /** 邀请码指向的账本。本地版不做真实远程协作，加入只在本机生成一本共享账本副本。 */
 data class SharedBook(val id: Long, val name: String, val code: String)
 
-class BookRepository(private val db: MeowDatabase) {
+class BookRepository(private val db: MeowDatabase, private val sync: SyncEngine? = null) {
 
     /** 只返回本机用户仍是成员的账本；退出后账本行保留，但不再出现在列表与选择器里。 */
     fun books(): List<Bill_book> =
@@ -59,11 +63,30 @@ class BookRepository(private val db: MeowDatabase) {
             db.memberQueries.upsertMember(Member_book(LOCAL_MEMBER_ID, DEFAULT_BOOK_ID, ROLE_OWNER))
             return
         }
-        create(id = DEFAULT_BOOK_ID, name = "日常账本", iconId = 1, monthStartDate = 1)
+        createInternal(
+            id = DEFAULT_BOOK_ID,
+            name = "日常账本",
+            iconId = 1,
+            monthStartDate = 1,
+            enqueue = false,
+        )
     }
 
     /** 指定 id 时用该 id（默认账本、按邀请码加入的账本），否则取当前最大 id + 1。 */
-    fun create(name: String, iconId: Long, monthStartDate: Int, id: Long = 0): Bill_book {
+    fun create(name: String, iconId: Long, monthStartDate: Int, id: Long = 0): Bill_book =
+        createInternal(name = name, iconId = iconId, monthStartDate = monthStartDate, id = id, enqueue = true)
+
+    /**
+     * enqueue = false 只给 [ensureDefault] 用：开机补默认账本是本地引导动作，
+     * 不是用户的「新建账本」，入队会让 ClearLocalDataTest 的 countPending()==0 变红。
+     */
+    private fun createInternal(
+        name: String,
+        iconId: Long,
+        monthStartDate: Int,
+        id: Long,
+        enqueue: Boolean,
+    ): Bill_book {
         val bookId = if (id > 0) id else (books().maxOfOrNull { it.id } ?: 0L) + 1
         val role = roleOfOrNull(bookId) ?: ROLE_OWNER
         val row = Bill_book(
@@ -79,6 +102,13 @@ class BookRepository(private val db: MeowDatabase) {
         if (db.memberQueries.selectMember(LOCAL_MEMBER_ID, bookId).executeAsOneOrNull() == null) {
             db.memberQueries.upsertMember(Member_book(LOCAL_MEMBER_ID, bookId, role))
         }
+        if (enqueue) {
+            enqueueWrite("BillsBook/Create", buildJsonObject {
+                put("name", JsonPrimitive(row.name))
+                put("iconId", JsonPrimitive(row.icon_id.toString()))
+                put("monthStartDate", JsonPrimitive(row.month_start_date.toString()))
+            }, "book-${row.id}")
+        }
         return row
     }
 
@@ -90,6 +120,12 @@ class BookRepository(private val db: MeowDatabase) {
             month_start_date = monthStartDate.coerceIn(1, 31).toLong(),
         )
         db.bookQueries.upsert(row)
+        enqueueWrite("BillsBook/Update", buildJsonObject {
+            put("billsBookId", JsonPrimitive(row.id.toString()))
+            put("name", JsonPrimitive(row.name))
+            put("iconId", JsonPrimitive(row.icon_id.toString()))
+            put("monthStartDate", JsonPrimitive(row.month_start_date.toString()))
+        }, "book-${row.id}")
         return row
     }
 
@@ -101,6 +137,9 @@ class BookRepository(private val db: MeowDatabase) {
             db.memberQueries.deleteMember(LOCAL_MEMBER_ID, id)
             db.bookQueries.deleteOne(id)
         }
+        enqueueWrite("BillsBook/Delete", buildJsonObject {
+            put("billsBookId", JsonPrimitive(id.toString()))
+        }, "book-$id")
         return true
     }
 
@@ -132,6 +171,9 @@ class BookRepository(private val db: MeowDatabase) {
             )
         }
         db.memberQueries.upsertMember(Member_book(LOCAL_MEMBER_ID, info.id, ROLE_MEMBER))
+        enqueueWrite("BillsBook/Join", buildJsonObject {
+            put("billsBookId", JsonPrimitive(info.id.toString()))
+        }, "book-${info.id}")
         return book(info.id)!!
     }
 
@@ -141,6 +183,9 @@ class BookRepository(private val db: MeowDatabase) {
         if (roleOfOrNull(bookId) == null) return false
         db.memberQueries.deleteMember(LOCAL_MEMBER_ID, bookId)
         if (defaultBookIdRaw() == bookId) setDefault(DEFAULT_BOOK_ID)
+        enqueueWrite("BillsBook/Exit", buildJsonObject {
+            put("billsBookId", JsonPrimitive(bookId.toString()))
+        }, "book-$bookId")
         return true
     }
 
@@ -150,6 +195,10 @@ class BookRepository(private val db: MeowDatabase) {
         val row = db.memberQueries.selectMember(memberId, bookId).executeAsOneOrNull() ?: return false
         if (row.role == ROLE_OWNER || memberId == LOCAL_MEMBER_ID) return false
         db.memberQueries.deleteMember(memberId, bookId)
+        enqueueWrite("BillsBook/RemoveMember", buildJsonObject {
+            put("memberId", JsonPrimitive(memberId.toString()))
+            put("billsBookId", JsonPrimitive(bookId.toString()))
+        }, "book-$bookId")
         return true
     }
 
@@ -178,5 +227,10 @@ class BookRepository(private val db: MeowDatabase) {
     fun detailWithRole(bookId: Long): Pair<Bill_book, Long>? {
         val book = book(bookId) ?: return null
         return book to roleOf(bookId)
+    }
+
+    private fun enqueueWrite(path: String, payload: JsonObject, clientId: String) {
+        val engine = sync ?: return
+        engine.enqueue(path = path, method = "POST", payload = payload, clientId = clientId)
     }
 }
