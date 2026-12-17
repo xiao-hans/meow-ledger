@@ -208,3 +208,17 @@ ad_free: 不接入广告 SDK，不调用广告请求端点
 | 根页、横屏与返回复核 | `final-dark-landscape-mine-stable.png` 的横屏头像、更多工具七项与 Dock 完整；`final-dark-home-bottom.png` 的查看全部流水 / 自动记账、`final-dark-stats-bottom.png` 的末项标签 / 年度报表均未被底栏遮挡。大字体更多工具业务行可读，下半列表可滚动查看；早期 Dock 裁切结论以 `accepted-light-font130.png`、`accepted-dark-font130.png` 新图取代。最新 APK 已走通账单→统计→年度报表→返回→我的→自动记账→系统返回我的，记录在 `accepted-bills-root.png`、`accepted-auto-root.png`、`accepted-auto-return-mine.png` |
 | 最终交付构建 | 最后仅整理 `Mine.kt` 缩进与未使用 import；`.tmp/pro/visual-2026-12-15/gradle-delivery.log` 的 `:checkAdDeps :app:assembleDebug` 为 `BUILD SUCCESSFUL in 9s`，85 tasks / 10 executed / 75 up-to-date，APK 已成功安装到 MuMu |
 | 保留边界 | 此前全量仪器 12 项中 1 项失败仍保留：`widgetConfigValidatesParamsAndSavesBinding` 的 `expected:<[本月收支]> but was:<[小组件]>`；本轮主题单项通过不覆盖该失败，其它未验业务仍按差距表登记 |
+
+## 2026-12-16 – 2026-12-18 · 多轮补齐记录
+
+按「调研 → 规划 → 实现 → 独立验收」分批推进，实现分组在独立 worktree 完成后合并，worktree 与临时分支已全部清理。逐条改动点见 `docs/功能差距表.md` 各日期小节。
+
+| 批次 | 提交号 | 构建与测试结果 |
+| --- | --- | --- |
+| 初始提交与首轮修补 | `7b8dce9`、`f297458`、`9e183e0`、`60130f9`、`deae90f` | 55 套件 / 306 用例 全绿；`:checkAdDeps` 通过 |
+| 资产余额唯一入口、资产三页与预算结转 | `251b868`、`2deba5e`、`58cf4ea`、`aab699d`、`ace0bfb` | 72 套件 / 411 用例；模拟器 `emulator-5554` 仪器测试 14 用例 0 失败 |
+| 账本协作、月起始日、导入四步向导、存钱分期基础 | `8bed042`、`e538058`、`be2e181`、`18af1df`、`d2ad4e4`、`3db793e`、`70f6c15` | 合并后 79 套件 / 499 用例 / 0 失败 |
+| FundAccount / BillsBook / Budget 共 16 个写端点入 `sync_queue` | `0054513`、`f68f754`、`ea5957c`、`0f5a0ee` | 82 套件 / 543 用例 / 0 失败 |
+| 存钱与分期完整化（归档查询、愿望清单路由、结清标记、本金余数、提前结清、删除双选） | `f6dcee4`、`95f003f`、`d087b58`、`ceeda80`、`009c5a4`、`98a64a1`、`e5686b9` | 85 套件 / 579 用例 / 0 失败；`:checkAdDeps :shared:jvmTest :app:assembleDebug` BUILD SUCCESSFUL in 2m 5s，黑名单 32 项未命中 |
+
+> 各批次均为编译 + JVM 测试验证；本轮新增页面（资产 / 预算 / OCR / 存钱 / 分期）未上真机，模拟器仪器测试 14 项仅覆盖启动与小组件配置路径。
