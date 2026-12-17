@@ -1,0 +1,240 @@
+package com.meow.ledger.shared.manage
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.meow.ledger.shared.db.MeowDatabase
+import com.meow.ledger.shared.db.Sync_queue
+import com.meow.ledger.shared.network.EndpointRequest
+import com.meow.ledger.shared.network.Envelope
+import com.meow.ledger.shared.network.JsonEnvelope
+import com.meow.ledger.shared.network.MeowApi
+import com.meow.ledger.shared.network.SyncEngine
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class PlansSyncEnqueueTest {
+    private data class Fixture(val repo: PlanRepository, val db: MeowDatabase)
+
+    private fun setup(withSync: Boolean = true): Fixture {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        MeowDatabase.Schema.create(driver)
+        val db = MeowDatabase(driver)
+        val sync = if (withSync) SyncEngine(db, api = object : MeowApi {
+            override suspend fun call(request: EndpointRequest): JsonEnvelope = Envelope(data = JsonNull)
+        }) else null
+        return Fixture(PlanRepository(db, sync), db)
+    }
+
+    private fun MeowDatabase.pending(): List<Sync_queue> =
+        s2Queries.selectPendingSync(System.currentTimeMillis(), 200L).executeAsList()
+
+    private fun String.payload(): JsonObject = Json.parseToJsonElement(this).jsonObject
+
+    private fun JsonObject.text(key: String): String = getValue(key).jsonPrimitive.content
+
+    private fun Sync_queue.payloadObject(): JsonObject = payload.payload()
+
+    @Test
+    fun noSyncLeavesQueueEmpty() {
+        val fixture = setup(withSync = false)
+        fixture.repo.saveSavePlan("旅行", 10000)
+        assertEquals(0, fixture.db.pending().size)
+    }
+
+    @Test
+    fun createSavePlanEnqueuesYuanAmountAndClientId() {
+        val fixture = setup()
+        val plan = fixture.repo.saveSavePlan("旅行", 12345, typeId = 2, icon = "star")!!
+        val row = fixture.db.pending().single()
+        assertEquals("SavePlan/CreateSavePlan", row.path)
+        assertEquals("POST", row.method)
+        assertEquals("save-plan-${plan.id}", row.client_id)
+        val payload = row.payloadObject()
+        assertEquals("0", payload.text("memberId"))
+        assertEquals("旅行", payload.text("name"))
+        assertEquals("2", payload.text("planType"))
+        assertEquals("123.45", payload.text("planMoney"))
+        assertEquals("0", payload.text("cycleMoney"))
+        assertEquals("0", payload.text("planCycle"))
+        assertEquals("star", payload.text("icon"))
+        assertEquals("CNY", payload.text("currency"))
+        assertEquals("", payload.text("endDate"))
+        assertTrue(payload.text("startDate").matches(Regex("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}")))
+    }
+
+    @Test
+    fun updateSavePlanEnqueuesUpdatePath() {
+        val fixture = setup()
+        val plan = fixture.repo.saveSavePlan("旅行", 10000)!!
+        fixture.repo.saveSavePlan("旅行新版", 20000, icon = "heart", id = plan.id)
+        val row = fixture.db.pending().last()
+        assertEquals("SavePlan/UpdateSavePlan", row.path)
+        val payload = row.payloadObject()
+        assertEquals(plan.id, payload.text("id"))
+        assertEquals("旅行新版", payload.text("name"))
+        assertEquals("200", payload.text("planMoney"))
+        assertEquals("heart", payload.text("icon"))
+        assertEquals("1", payload.text("status"))
+    }
+
+    @Test
+    fun grantSavePlanEnqueuesStatusTwo() {
+        val fixture = setup()
+        val plan = fixture.repo.saveSavePlan("旅行", 10000)!!
+        fixture.repo.grantSavePlan(plan.id)
+        val row = fixture.db.pending().last()
+        assertEquals("SavePlan/UpdateSavePlanStatus", row.path)
+        assertEquals(plan.id, row.payloadObject().text("id"))
+        assertEquals("2", row.payloadObject().text("status"))
+    }
+
+    @Test
+    fun addSaveItemEnqueuesCreateWithYuanAndDate() {
+        val fixture = setup()
+        val plan = fixture.repo.saveSavePlan("旅行", 10000)!!
+        val item = fixture.repo.addSaveItem(plan.id, 1500, "工资")!!
+        val row = fixture.db.pending().last()
+        assertEquals("SavePlan/CreateSavePlanItem", row.path)
+        assertEquals("save-item-${item.id}", row.client_id)
+        val payload = row.payloadObject()
+        assertEquals("0", payload.text("memberId"))
+        assertEquals(plan.id, payload.text("planId"))
+        assertEquals("1", payload.text("num"))
+        assertEquals("15", payload.text("saveMoney"))
+        assertEquals("工资", payload.text("desc"))
+        assertEquals("1", payload.text("type"))
+        assertEquals("save-item-${item.id}", payload.text("clientId"))
+        assertTrue(payload.text("saveDate").matches(Regex("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}")))
+    }
+
+    @Test
+    fun updateSaveItemRemarkEnqueuesUpdate() {
+        val fixture = setup()
+        val plan = fixture.repo.saveSavePlan("旅行", 10000)!!
+        val item = fixture.repo.addSaveItem(plan.id, 1500)!!
+        fixture.repo.updateSaveItemRemark(plan.id, item.id, "奖金")
+        val row = fixture.db.pending().last()
+        assertEquals("SavePlan/UpdateSavePlanItem", row.path)
+        val payload = row.payloadObject()
+        assertEquals(item.id, payload.text("id"))
+        assertEquals(plan.id, payload.text("planId"))
+        assertEquals("1", payload.text("num"))
+        assertEquals("15", payload.text("saveMoney"))
+        assertEquals("奖金", payload.text("desc"))
+    }
+
+    @Test
+    fun cancelSaveItemEnqueuesVoidStatus() {
+        val fixture = setup()
+        val plan = fixture.repo.saveSavePlan("旅行", 10000)!!
+        val item = fixture.repo.addSaveItem(plan.id, 1500)!!
+        fixture.repo.cancelSaveItem(plan.id, item.id)
+        val row = fixture.db.pending().last()
+        assertEquals("SavePlan/UpdateSavePlanItemStatus", row.path)
+        val payload = row.payloadObject()
+        assertEquals(item.id, payload.text("id"))
+        assertEquals(plan.id, payload.text("planId"))
+        assertEquals("0", payload.text("status"))
+    }
+
+    @Test
+    fun createInstallmentEnqueuesFullBodyWithStringValues() {
+        val fixture = setup()
+        val plan = fixture.repo.createInstallment(
+            name = "手机",
+            money = 10000,
+            count = 3,
+            interest = 31,
+            deductionAssetId = 7,
+            interestType = 0,
+            remainderProcessType = 5,
+            bookId = 4,
+            memberCateId = 9,
+            desc = "分期",
+            notInBudget = true,
+        )
+        val row = fixture.db.pending().single()
+        assertEquals("ConsumptionInstallment/Create", row.path)
+        assertEquals("POST", row.method)
+        assertEquals("installment-${plan.id}", row.client_id)
+        val payload = row.payloadObject()
+        assertEquals("4", payload.text("billBookId"))
+        assertEquals("CNY", payload.text("currency"))
+        assertEquals("7", payload.text("deductionAccountId"))
+        assertEquals("分期", payload.text("desc"))
+        assertEquals("0", payload.text("executedCount"))
+        assertEquals("0.31", payload.text("interest"))
+        assertEquals("0", payload.text("interestType"))
+        assertEquals("false", payload.text("isGenerateExecutedBill"))
+        assertEquals("9", payload.text("memberCateId"))
+        assertEquals("100", payload.text("money"))
+        assertEquals("手机", payload.text("name"))
+        assertEquals("true", payload.text("notInBudget"))
+        assertEquals("5", payload.text("remainderProcessType"))
+        assertEquals("3", payload.text("totalCount"))
+        val items = payload.getValue("items").jsonArray.map { it.jsonObject }
+        assertEquals(listOf("1", "2", "3"), items.map { it.text("num") })
+        assertEquals(listOf("33.34", "33.33", "33.33"), items.map { it.text("money") })
+        assertEquals(listOf("0.31", "0", "0"), items.map { it.text("interest") })
+        assertTrue(items.all { it.text("isExecuted") == "false" && it.text("executedDate") == "" })
+        payload.filterKeys { it != "items" }.forEach { (_, value) ->
+            assertTrue(value is kotlinx.serialization.json.JsonPrimitive)
+        }
+    }
+
+    @Test
+    fun payOffEnqueuesMisspelledFormFundAccountId() {
+        val fixture = setup()
+        val plan = fixture.repo.createInstallment("手机", 10000, count = 3, interest = 31, deductionAssetId = 7)
+        fixture.repo.payOff(plan.id)
+        val row = fixture.db.pending().last()
+        assertEquals("ConsumptionInstallment/PayOff", row.path)
+        assertEquals("settle-${plan.id}", row.client_id)
+        val payload = row.payloadObject()
+        assertEquals(plan.id, payload.text("planId"))
+        assertEquals("7", payload.text("formFundAccountId"))
+        assertEquals("0.31", payload.text("remainingInterest"))
+        assertEquals("", payload.text("desc"))
+    }
+
+    @Test
+    fun deleteInstallmentEnqueuesDeletePath() {
+        val fixture = setup()
+        val plan = fixture.repo.createInstallment("手机", 10000, count = 3)
+        fixture.repo.deleteInstallment(plan.id)
+        val row = fixture.db.pending().last()
+        assertEquals("ConsumptionInstallment/Delete", row.path)
+        val payload = row.payloadObject()
+        assertEquals(plan.id, payload.text("planId"))
+        assertEquals("true", payload.text("isSaveBill"))
+    }
+
+    @Test
+    fun archivedSavePlansReturnsArchivedOnly() {
+        val fixture = setup()
+        val active = fixture.repo.saveSavePlan("进行中", 10000)!!
+        val archived = fixture.repo.saveSavePlan("已归档", 20000)!!
+        fixture.repo.archiveSavePlan(archived.id)
+        assertEquals(listOf(active.id), fixture.repo.savePlans().map { it.id })
+        assertEquals(listOf(archived.id), fixture.repo.archivedSavePlans().map { it.id })
+        fixture.repo.unarchiveSavePlan(archived.id)
+        assertTrue(active.id in fixture.repo.savePlans().map { it.id })
+        assertTrue(archived.id in fixture.repo.savePlans().map { it.id })
+        assertTrue(fixture.repo.archivedSavePlans().isEmpty())
+    }
+
+    @Test
+    fun payOffMarksEveryPeriodExecuted() {
+        val fixture = setup()
+        val plan = fixture.repo.createInstallment("手机", 100, count = 6)
+        fixture.repo.payOff(plan.id)
+        assertTrue(fixture.repo.installmentItems(plan.id).all { it.status == 1L })
+        assertEquals(6L, fixture.repo.installment(plan.id)!!.executed_count)
+    }
+}
