@@ -1,11 +1,13 @@
 package com.meow.ledger.shared.manage
 
 import com.meow.ledger.shared.db.Behavior_event
+import com.meow.ledger.shared.db.Bill
 import com.meow.ledger.shared.db.Contract_info
 import com.meow.ledger.shared.db.MeowDatabase
 import com.meow.ledger.shared.db.Member_import_bill_file
 import com.meow.ledger.shared.db.Member_order
 import com.meow.ledger.shared.db.Member_profile
+import com.meow.ledger.shared.imports.ImportFileRepository
 import com.meow.ledger.shared.network.SyncEngine
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -147,25 +149,39 @@ class AccountRepository(
 
     fun imports(): List<Member_import_bill_file> = db.accountQueries.selectImports().executeAsList()
 
-    /** 记一次导入。账单由调用方写入，这里只留记录。 */
-    fun recordImport(name: String, count: Int, content: String): Member_import_bill_file {
-        val row = Member_import_bill_file(
-            id = "im${currentTimeMillis()}${Random.nextInt(1000, 9999)}",
-            name = name.ifBlank { "导入" },
-            type = "text",
-            count = count.toLong(),
-            status = 1,
-            create_time = currentTimeMillis(),
-            content = content,
-        )
-        db.accountQueries.upsertImport(row)
-        return row
+    /** 批次号用毫秒时间戳，和 bill.import_id 同为 INTEGER，不需要改 schema。 */
+    private var lastImportBatchId: Long = 0L
+
+    fun nextImportBatchId(): Long {
+        val last = maxOf(lastImportBatchId, imports().maxOfOrNull { it.create_time } ?: 0L)
+        lastImportBatchId = maxOf(currentTimeMillis(), last) + 1L
+        return lastImportBatchId
     }
+
+    /** 记一次导入；create_time 即本批账单的 import_id。委托给唯一导入记录入口。 */
+    fun recordImport(
+        name: String,
+        count: Int,
+        content: String,
+        batchId: Long = nextImportBatchId(),
+    ): Member_import_bill_file = ImportFileRepository(db).record(
+        id = "im$batchId${Random.nextInt(1000, 9999)}",
+        name = name.ifBlank { "导入" },
+        type = "text",
+        count = count,
+        content = content,
+        createTime = batchId,
+        maxChars = Int.MAX_VALUE,
+    )
 
     /** 删除导入记录，不删账单。 */
     fun deleteImport(id: String) {
         db.accountQueries.deleteImport(id)
     }
+
+    /** 查某批导入写出的账单；删除导入记录后账单仍可按批次查到。 */
+    fun billsOfImport(batchId: Long): List<Bill> =
+        db.billQueries.selectAll().executeAsList().filter { it.import_id == batchId }
 
     fun orders(): List<Member_order> = db.accountQueries.selectOrders().executeAsList()
 

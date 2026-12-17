@@ -2,6 +2,7 @@ package com.meow.ledger.shared.manage
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.meow.ledger.shared.db.MeowDatabase
+import com.meow.ledger.shared.bills.seedCategoriesIfEmpty
 import com.meow.ledger.shared.bills.TYPE_INCOME
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -12,7 +13,9 @@ class SampleCsvTest {
     private fun open(): ExchangeRepository {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         MeowDatabase.Schema.create(driver)
-        return ExchangeRepository(MeowDatabase(driver))
+        val db = MeowDatabase(driver)
+        seedCategoriesIfEmpty(db)
+        return ExchangeRepository(db)
     }
 
     @Test

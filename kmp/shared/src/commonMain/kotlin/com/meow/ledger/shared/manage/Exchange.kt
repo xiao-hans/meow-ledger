@@ -5,8 +5,12 @@ import com.meow.ledger.shared.bills.TYPE_INCOME
 import com.meow.ledger.shared.bills.TYPE_TRANSFER
 import com.meow.ledger.shared.bills.centsToYuan
 import com.meow.ledger.shared.bills.toCents
+import com.meow.ledger.shared.bills.BillsRepository
 import com.meow.ledger.shared.db.Bill
 import com.meow.ledger.shared.db.MeowDatabase
+import com.meow.ledger.shared.network.SyncEngine
+import com.meow.ledger.shared.stats.todayAsDay
+import kotlinx.serialization.Serializable
 import kotlin.random.Random
 
 const val SOURCE_IMPORT = 4L
@@ -20,13 +24,45 @@ data class ImportOutcome(
 )
 
 /** 一条可导入的账单，金额是元的文本。 */
+@Serializable
 data class ImportRow(
     val day: Long,
     val type: Long,
     val category: String,
     val money: String,
     val desc: String,
+    val account: String = "",
+    val book: String = "",
+    val tags: String = "",
+    val recorder: String = "",
+    val refundMoney: String = "",
+    val categoryId: Long = 0L,
+    val assetId: Long = 0L,
+    val bookId: Long = 0L,
 )
+
+/** 来源平台。code 与样本 Sources.id 一致；[supported] 为 false 时 UI 置灰并说明原因。 */
+@Serializable
+enum class ImportPlatform(val code: Long, val label: String, val supported: Boolean) {
+    GENERIC(0, "通用 CSV", true),
+    ACHAI(5, "阿柴模板", true),
+    ALIPAY(1, "支付宝", true),
+    WECHAT(2, "微信", true),
+    SUISHOUJI(3, "随手记", false),
+    SHAYU(4, "鲨鱼记账", false),
+}
+
+/** 解析结果：错误信息非空时 [rows] 必为空，UI 直接展示 [error]。 */
+data class ParseResult(val rows: List<ImportRow>, val error: String = "")
+
+/** 导入模板，带两条示例；自绘文案，不复制样本资产。 */
+fun templateCsv(): String = buildString {
+    append(SAMPLE_HEAD_REFUND.joinToString(","))
+    append('\n')
+    append("支出,餐饮,20261110 12:30,45.90,微信,日常账本,,本机,午餐,0.00")
+    append('\n')
+    append("收入,工资,20261101 09:00,20000.00,银行卡,日常账本,,本机,十一月工资,0.00")
+}
 
 /** 样本 App 的导出表头（apktool_out/res/values/arrays.xml）。 */
 private val SAMPLE_HEAD = listOf("类型", "分类", "时间", "金额", "账户", "账本", "标签", "记账人", "备注")
@@ -54,6 +90,11 @@ fun parseSampleCsv(text: String): List<ImportRow> {
             category = cells.getOrElse(1) { "" },
             money = cells.getOrElse(3) { "" }.trim(),
             desc = cells.getOrElse(8) { "" },
+            account = cells.getOrElse(4) { "" }.trim(),
+            book = cells.getOrElse(5) { "" }.trim(),
+            tags = cells.getOrElse(6) { "" }.trim(),
+            recorder = cells.getOrElse(7) { "" }.trim(),
+            refundMoney = cells.getOrElse(9) { "" }.trim(),
         )
     }
 }
@@ -62,10 +103,14 @@ private fun sampleDay(text: String): Long? {
     val value = text.trim()
     val digits = value.filter { it.isDigit() }
     if (digits.length < 8) return null
-    return digits.take(8).toLongOrNull()
+    val day = digits.take(8).toLongOrNull() ?: return null
+    return day.takeIf { validDay(it) }
 }
 
-class ExchangeRepository(private val db: MeowDatabase) {
+class ExchangeRepository(
+    private val db: MeowDatabase,
+    private val sync: SyncEngine? = null,
+) {
 
     /** 全部账单，导出和搜索都从这里取。 */
     fun all(): List<Bill> = db.billQueries.selectAll().executeAsList()
@@ -120,20 +165,35 @@ class ExchangeRepository(private val db: MeowDatabase) {
      * 解析 CSV 并写入账单。表头行自动跳过；重复按「备注 + 金额 + 日期」判断；
      * 金额、日期解析不了的行计入 skipped。
      */
-    fun importCsv(text: String, source: Long = SOURCE_IMPORT, today: Long = 0): ImportOutcome {
-        val rows = if (isSampleCsv(text)) parseSampleCsv(text) else parseCsv(text)
-        return importRows(rows, source, today)
+    fun importCsv(
+        text: String,
+        source: Long = SOURCE_IMPORT,
+        today: Long = todayAsDay(),
+        bookId: Long = DEFAULT_BOOK_ID,
+        importId: Long = 0L,
+        platform: ImportPlatform = ImportPlatform.GENERIC,
+    ): ImportOutcome {
+        val rows = parseCsvFor(platform, text).rows
+        return importRows(rows, source, today, bookId, importId)
     }
 
-    fun importRows(rows: List<ImportRow>, source: Long, today: Long): ImportOutcome {
+    fun importRows(
+        rows: List<ImportRow>,
+        source: Long,
+        today: Long,
+        bookId: Long = DEFAULT_BOOK_ID,
+        importId: Long = 0L,
+    ): ImportOutcome {
         var created = 0
         var duplicate = 0
         var skipped = 0
         val seen = existingKeys()
+        val bills = BillsRepository(db, sync)
+        val tags = TagRepository(db)
         db.transaction {
             rows.forEach { row ->
                 val cents = toCents(row.money)
-                if (cents == null || cents == 0L || row.day <= 0) {
+                if (cents == null || cents == 0L || !validDay(row.day)) {
                     skipped += 1
                     return@forEach
                 }
@@ -143,37 +203,67 @@ class ExchangeRepository(private val db: MeowDatabase) {
                     return@forEach
                 }
                 seen += key
-                db.billQueries.upsert(billOf(row, cents, source, today))
+                val bill = billOf(row, cents, source, today, bookId, importId) ?: run {
+                    skipped += 1
+                    return@forEach
+                }
+                bills.saveWithBalance(bill, track = false, enqueue = true)
+                val tagIds = resolveTagIds(row.tags, bill.book_id)
+                if (tagIds.isNotEmpty()) {
+                    tags.setBillTags(bill.client_id, bill.member_id, tagIds)
+                    db.billQueries.upsert(bill.copy(tag_ids = tagIds.joinToString(",")))
+                }
                 created += 1
             }
         }
+        if (created > 0) AccountRepository(db, sync).track("ac_add_bill", "import:$importId|$created")
         return ImportOutcome(created, duplicate, skipped)
     }
 
     private fun existingKeys(): MutableSet<String> =
         all().map { dedupKey(it.desc, it.money, it.day) }.toMutableSet()
 
-    private fun billOf(row: ImportRow, cents: Long, source: Long, today: Long): Bill {
+    private fun billOf(row: ImportRow, cents: Long, source: Long, today: Long, bookId: Long, importId: Long): Bill? {
         val type = if (row.type == TYPE_INCOME || row.type == TYPE_TRANSFER) row.type else TYPE_EXPENSE
-        val categoryId = categoryIdOf(row.category, type)
+        val categoryId = row.categoryId.takeIf { it > 0L } ?: categoryIdOf(row.category, type) ?: return null
+        val assetId = row.assetId.takeIf { it > 0L } ?: assetIdOf(row.account)
         return Bill(
             member_id = 0,
-            client_id = "import-${row.day}-${Random.nextLong()}",
-            money = cents, refund_money = 0, type = type, exchange = 0,
-            book_id = DEFAULT_BOOK_ID, member_cate_id = categoryId, currency = "CNY",
+            client_id = "import-$importId-${row.day}-${Random.nextLong()}",
+            money = cents,
+            refund_money = toCents(row.refundMoney) ?: 0,
+            type = type, exchange = 0,
+            book_id = row.bookId.takeIf { it > 0L } ?: bookId,
+            member_cate_id = categoryId, currency = "CNY",
             day = row.day, desc = row.desc.trim(), not_in_budget = 0, images = "",
             update_date = today, create_date = today, status = 0,
-            to_assets_id = 0, from_assets_id = 0, interest = 0, interest_reckon_type = 0,
-            tag_ids = "", source = source, import_id = 0, repayment_day = 0,
+            to_assets_id = if (type == TYPE_INCOME || type == TYPE_TRANSFER) assetId else 0,
+            from_assets_id = if (type == TYPE_EXPENSE || type == TYPE_TRANSFER) assetId else 0,
+            interest = 0, interest_reckon_type = 0,
+            tag_ids = "", source = source, import_id = importId, repayment_day = 0,
             local_create_time = today, local_update_time = today,
             installment_plan_id = "", installment_num = 0, installment_money = 0, installment_interest = 0,
         )
     }
 
-    /** 按名称找已有分类，找不到就用该类型的第一个。 */
-    private fun categoryIdOf(name: String, type: Long): Long {
-        val categories = db.categoryQueries.selectAllOfType(type).executeAsList()
-        return categories.firstOrNull { it.title == name.trim() }?.id ?: categories.firstOrNull()?.id ?: 1
+    /** 按名称精确匹配分类；匹配不到返回 null（由调用方计 skipped 或由向导预先解析）。 */
+    private fun categoryIdOf(name: String, type: Long): Long? =
+        db.categoryQueries.selectAllOfType(type).executeAsList()
+            .firstOrNull { it.title == name.trim() }?.id
+
+    /** 按账户名精确匹配资产；匹配不到返回 0 = 不计入账户（Balance.kt 对 0 静默跳过）。 */
+    private fun assetIdOf(name: String): Long {
+        val needle = name.trim()
+        if (needle.isEmpty()) return 0L
+        return db.assetQueries.selectEvery().executeAsList().firstOrNull { it.name == needle }?.id ?: 0L
+    }
+
+    private fun resolveTagIds(raw: String, bookId: Long): List<Long> {
+        val names = splitCsv(raw).map { it.trim() }.filter { it.isNotEmpty() }
+        if (names.isEmpty()) return emptyList()
+        val tags = TagRepository(db)
+        val existing = tags.list(bookId).associateBy { it.name }
+        return names.map { name -> existing[name]?.tag_id ?: tags.create(name, bookId).tag_id }
     }
 
     private fun categoryNames(): Map<Long, String> =
@@ -192,15 +282,108 @@ internal fun parseCsv(text: String): List<ImportRow> {
         val cells = splitCsv(line)
         if (cells.isEmpty() || cells[0] == "日期") return@mapNotNull null
         val day = cells.getOrNull(0)?.filter { it.isDigit() }?.toLongOrNull() ?: return@mapNotNull null
+        if (!validDay(day)) return@mapNotNull null
         ImportRow(
             day = day,
             type = typeOf(cells.getOrElse(1) { "" }),
             category = cells.getOrElse(2) { "" },
             money = cells.getOrElse(3) { "" },
             desc = cells.getOrElse(4) { "" },
+            book = cells.getOrElse(5) { "" }.trim(),
+            account = cells.getOrElse(6) { "" }.trim(),
+            tags = cells.getOrElse(7) { "" }.trim(),
         )
     }
 }
+
+/** 按平台解析；找不到必需表头返回带错误的空结果，不猜列序。 */
+fun parseCsvFor(platform: ImportPlatform, text: String): ParseResult = when (platform) {
+    ImportPlatform.GENERIC ->
+        if (isSampleCsv(text)) ParseResult(parseSampleCsv(text)) else ParseResult(parseCsv(text))
+    ImportPlatform.ACHAI -> ParseResult(parseSampleCsv(text))
+    ImportPlatform.ALIPAY -> parseAlipayCsv(text)
+    ImportPlatform.WECHAT -> parseWechatCsv(text)
+    ImportPlatform.SUISHOUJI, ImportPlatform.SHAYU ->
+        ParseResult(emptyList(), "${platform.label}的原生格式没有样本证据，暂不支持，请另存为通用 CSV")
+}
+
+/** 支付宝导出：交易时间 / 交易分类 / 金额 / 收/支 / 商品说明 / 交易对方。 */
+internal fun parseAlipayCsv(text: String): ParseResult {
+    val lines = cleanedLines(text)
+    if (lines.isEmpty()) return ParseResult(emptyList(), "文件是空的")
+    val head = splitCsv(lines.first()).map { it.trim().removePrefix("\ufeff") }
+    val dayColumn = head.indexOfFirst { it == "交易时间" || it == "交易创建时间" }
+    val categoryColumn = head.indexOfFirst { it == "交易分类" }
+    val moneyColumn = head.indexOfFirst { it == "金额（元）" || it == "金额(元)" || it == "金额" }
+    val typeColumn = head.indexOfFirst { it == "收/支" || it == "收支" }
+    if (dayColumn < 0) return ParseResult(emptyList(), "这份文件缺少「交易时间」列，可能不是支付宝导出")
+    if (moneyColumn < 0) return ParseResult(emptyList(), "这份文件缺少「金额」列，可能不是支付宝导出")
+    if (typeColumn < 0) return ParseResult(emptyList(), "这份文件缺少「收/支」列，可能不是支付宝导出")
+    val rows = lines.drop(1).mapNotNull { line ->
+        val cells = splitCsv(line)
+        val day = sampleDay(cellAt(cells, dayColumn))
+        val money = cellAt(cells, moneyColumn).trim().removePrefix("¥")
+        if (day == null || money.isEmpty()) return@mapNotNull null
+        val desc = listOf(cellAt(cells, head.indexOfFirst { it == "商品说明" }), cellAt(cells, head.indexOfFirst { it == "交易对方" }))
+            .filter { it.isNotBlank() }.joinToString(" - ")
+        ImportRow(
+            day = day,
+            type = if (cellAt(cells, typeColumn).trim() == "收入") TYPE_INCOME else TYPE_EXPENSE,
+            category = cellAt(cells, categoryColumn).trim(),
+            money = money,
+            desc = desc,
+        )
+    }
+    return ParseResult(rows)
+}
+
+/** 微信导出：交易时间 / 交易类型 / 交易对方 / 商品 / 收/支 / 金额(元) / 备注。 */
+internal fun parseWechatCsv(text: String): ParseResult {
+    val lines = cleanedLines(text)
+    if (lines.isEmpty()) return ParseResult(emptyList(), "文件是空的")
+    val head = splitCsv(lines.first()).map { it.trim().removePrefix("\ufeff") }
+    val dayColumn = head.indexOfFirst { it == "交易时间" }
+    val moneyColumn = head.indexOfFirst { it == "金额(元)" || it == "金额（元）" || it == "金额" }
+    val typeColumn = head.indexOfFirst { it == "收/支" || it == "收支" }
+    if (dayColumn < 0) return ParseResult(emptyList(), "这份文件缺少「交易时间」列，可能不是微信导出")
+    if (moneyColumn < 0) return ParseResult(emptyList(), "这份文件缺少「金额」列，可能不是微信导出")
+    if (typeColumn < 0) return ParseResult(emptyList(), "这份文件缺少「收/支」列，可能不是微信导出")
+    val rows = lines.drop(1).mapNotNull { line ->
+        val cells = splitCsv(line)
+        val day = sampleDay(cellAt(cells, dayColumn))
+        val money = cellAt(cells, moneyColumn).trim().removePrefix("¥")
+        if (day == null || money.isEmpty()) return@mapNotNull null
+        val desc = listOf(
+            cellAt(cells, head.indexOfFirst { it == "交易对方" }),
+            cellAt(cells, head.indexOfFirst { it == "商品" }),
+            cellAt(cells, head.indexOfFirst { it == "备注" }),
+        ).filter { it.isNotBlank() }.joinToString(" - ")
+        ImportRow(
+            day = day,
+            type = if (cellAt(cells, typeColumn).trim() == "收入") TYPE_INCOME else TYPE_EXPENSE,
+            category = cellAt(cells, head.indexOfFirst { it == "交易类型" }).trim(),
+            money = money,
+            desc = desc,
+        )
+    }
+    return ParseResult(rows)
+}
+
+private fun cleanedLines(text: String): List<String> =
+    text.removePrefix("\ufeff").split('\n').map { it.trimEnd('\r') }.filter { it.isNotBlank() }
+
+private fun cellAt(cells: List<String>, index: Int): String = cells.getOrElse(index) { "" }
+
+/** yyyyMMdd 且年月日合法，0 与越界都返回 false。 */
+internal fun validDay(day: Long): Boolean {
+    if (day !in 19000101L..29991231L) return false
+    val month = (day / 100) % 100
+    val date = day % 100
+    return month in 1..12 && date in 1..31
+}
+
+/** UTF-8 解码后出现替换字符，说明字节流大概率是 GBK，需要回退解码。 */
+fun needsLegacyDecode(utf8Text: String): Boolean = '\uFFFD' in utf8Text
 
 internal fun splitCsv(line: String): List<String> {
     val cells = mutableListOf<String>()

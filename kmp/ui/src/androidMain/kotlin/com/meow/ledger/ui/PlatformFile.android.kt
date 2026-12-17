@@ -49,13 +49,15 @@ actual fun ImportCsvButton(
         val name = queryName(context, uri)
         val content = runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
-                input.readBytes().toString(Charsets.UTF_8)
+                val bytes = input.readBytes()
+                val utf8 = bytes.toString(Charsets.UTF_8)
+                if ('\uFFFD' in utf8) bytes.toString(charset("GBK")) else utf8
             }
         }.getOrNull().orEmpty()
         onPicked(name, content)
     }
     Button(
-        onClick = { launcher.launch(arrayOf("text/*", "text/comma-separated-values", "application/csv", "text/csv")) },
+        onClick = { launcher.launch(arrayOf("text/*", "text/comma-separated-values", "application/csv", "text/csv", "application/octet-stream")) },
         enabled = enabled,
         modifier = modifier,
     ) { Text("选择 CSV 文件") }

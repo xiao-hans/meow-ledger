@@ -829,7 +829,18 @@ private fun MinePages(
         )
         page == "search" -> SearchPage(ExchangeRepository(database), books, onOpenBill, onBack)
         page == "batch" -> BatchPage(onBack)
-        page == "export" || page == "import" || page.startsWith("import:") -> ExchangePage(ExchangeRepository(database), AccountRepository(database, AppGraph.sync), page, onOpen, onBack)
+        page == "export" || page == "import" || page.startsWith("import:") -> ExchangePage(
+            ExchangeRepository(database, AppGraph.sync),
+            AccountRepository(database, AppGraph.sync),
+            BookRepository(database),
+            AssetRepository(database),
+            CategoryRepository(database),
+            TagRepository(database),
+            page,
+            onOpen,
+            onBack,
+            onOpenBills = { onOpen("batch") },
+        )
         page.startsWith("book") -> BooksPage(
             BookRepository(database),
             page,

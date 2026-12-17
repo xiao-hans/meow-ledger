@@ -300,10 +300,19 @@ private fun ImportLogHome(
             Text(row.name, color = LocalPalette.current.textPrimary)
             Text("${row.count} 笔", color = LocalPalette.current.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
         }
-        if (pending == row.id) ConfirmBar("删除导入记录「${row.name}」？账单本身不会被删除。", { pending = "" }, {
-            account.deleteImport(row.id); pending = ""; version += 1; onNotice("记录已删除")
-        }, "删除")
-        else ActionButton("删除记录", true) { pending = row.id }
+        if (pending == row.id) {
+            DangerConfirmDialog(
+                title = "删除导入记录「${row.name}」？",
+                message = "本批 ${row.count} 笔账单会保留在账单页，可在「批量操作」里一并删除。记录删除后不能恢复。",
+                confirmLabel = "删除",
+                onConfirm = { account.deleteImport(row.id); pending = ""; version += 1; onNotice("记录已删除") },
+                onDismiss = { pending = "" },
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionButton("去批量删除", true) { onOpen("batch") }
+            ActionButton("删除记录", true) { pending = row.id }
+        }
     }
 }
 
