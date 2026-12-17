@@ -64,6 +64,8 @@ class ScreenCaptureService : Service() {
         var imageReader: ImageReader? = null
         /** 帧到手后释放 VirtualDisplay/ImageReader 的 main-thread 任务，收尾时摘掉。 */
         var pendingRelease: Runnable? = null
+        /** 首帧到达后的延迟取帧任务：等状态栏/授权弹窗退场，避免截到系统 UI。 */
+        var settleDelay: Runnable? = null
     }
 
     override fun onCreate() {
@@ -239,6 +241,19 @@ class ScreenCaptureService : Service() {
     private fun onFrame(session: CaptureSession, reader: ImageReader) {
         if (session.finished.get() || !session.frameReceived.compareAndSet(false, true)) return
         session.frameTimeout?.let { handler?.removeCallbacks(it) }
+        // 首帧到达时通知栏/授权弹窗的退场动画还没走完，等 500ms 再取图。
+        val settle = Runnable { acquireAndProcess(session, reader) }
+        session.settleDelay = settle
+        val h = handler
+        if (h == null) {
+            acquireAndProcess(session, reader)
+            return
+        }
+        h.postDelayed(settle, STATUS_BAR_SETTLE_MS)
+    }
+
+    private fun acquireAndProcess(session: CaptureSession, reader: ImageReader) {
+        if (session.finished.get()) return
         val image = runCatching { reader.acquireLatestImage() }.getOrNull()
         if (image == null) {
             stopGracefully("没有捕获到屏幕内容，请解锁屏幕后重试", session)
@@ -380,9 +395,11 @@ class ScreenCaptureService : Service() {
         frameTimeout?.let { handler?.removeCallbacks(it) }
         totalTimeout?.let { handler?.removeCallbacks(it) }
         pendingRelease?.let { mainHandler?.removeCallbacks(it) }
+        settleDelay?.let { handler?.removeCallbacks(it) }
         frameTimeout = null
         totalTimeout = null
         pendingRelease = null
+        settleDelay = null
     }
 
     /** 只由主线程（或 mainHandler 为空的兜底）调用。 */
@@ -503,6 +520,8 @@ class ScreenCaptureService : Service() {
         private const val REQUEST_OPEN = 3303
         private const val FRAME_TIMEOUT_MS = 3000L
         private const val TOTAL_TIMEOUT_MS = 15000L
+        /** 首帧后等待状态栏收起再取图；仪器测试断言该值。 */
+        const val STATUS_BAR_SETTLE_MS = 500L
         private const val ActivityResultNone = Int.MIN_VALUE
     }
 }

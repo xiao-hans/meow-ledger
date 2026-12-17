@@ -3,7 +3,9 @@ package com.meow.ledger.platform
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -11,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.meow.ledger.R
 import com.meow.ledger.shared.auto.CaptureConsentOutcome
 import com.meow.ledger.shared.auto.decideCaptureConsent
+import com.meow.ledger.shared.auto.needsDefaultDisplayConfig
 import com.meow.ledger.shared.auto.shouldLaunchCaptureConsent
 
 /**
@@ -80,7 +83,16 @@ class ScreenCaptureActivity : ComponentActivity() {
         val manager = runCatching {
             getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
         }.getOrNull()
-        val prompt = manager?.let { runCatching { it.createScreenCaptureIntent() }.getOrNull() }
+        val prompt = manager?.let { m ->
+            runCatching {
+                if (needsDefaultDisplayConfig(Build.VERSION.SDK_INT)) {
+                    // Android 15 默认可能给「单个应用」选择器，截屏记账必须整屏。
+                    m.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                } else {
+                    m.createScreenCaptureIntent()
+                }
+            }.recoverCatching { m.createScreenCaptureIntent() }.getOrNull()
+        }
         if (prompt == null) {
             // 系统组件缺失也要让用户知道本次没采集，不能静默结束。
             showDeniedToast()

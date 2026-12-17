@@ -5,6 +5,7 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import com.meow.ledger.platform.AndroidPermissionGateway
 import com.meow.ledger.platform.BillAlarmReceiver
+import com.meow.ledger.platform.ExternalImageIntake
 import com.meow.ledger.platform.PermissionStatus
 import com.meow.ledger.platform.ScreenCaptureActivity
 import com.meow.ledger.platform.ScreenCaptureTileService
@@ -45,6 +47,8 @@ class MainActivity : ComponentActivity() {
     /** 逐项申请完全权限的流程是否在进行；拒绝也算处理完。 */
     private var fullPermissionTour = false
     private var launchSeq = 0L
+    /** 已处理过的外部图片 URI，避免配置变更重放同一张图。 */
+    private var lastExternalImage: String? = null
     /** 首次引导主动拉起 runtime 弹窗；其回调处理完即放行，页内单项申请不触发。 */
     private var introRuntimeLaunched = false
 
@@ -210,6 +214,45 @@ class MainActivity : ComponentActivity() {
                 }
             }.getOrDefault("当前系统不允许截屏，已打开待确认队列，可改用票据识别。")
 
+            /** 快捷设置磁贴：API 33+ 走系统请求，其余给手动路径。 */
+            override fun requestAddCaptureTile(): String {
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
+                    return "当前系统不支持一键添加磁贴，请下拉通知栏 → 编辑快捷设置 → 添加「截屏记一笔」。"
+                }
+                val manager = getSystemService(android.app.StatusBarManager::class.java)
+                    ?: return "当前系统不支持一键添加磁贴，请下拉通知栏 → 编辑快捷设置 → 添加「截屏记一笔」。"
+                val component = android.content.ComponentName(
+                    this@MainActivity,
+                    ScreenCaptureTileService::class.java,
+                )
+                val requested = runCatching {
+                    manager.requestAddTileService(
+                        component,
+                        getString(com.meow.ledger.R.string.capture_service_title),
+                        android.graphics.drawable.Icon.createWithResource(
+                            this@MainActivity,
+                            com.meow.ledger.R.drawable.ic_tile,
+                        ),
+                        mainExecutor,
+                    ) { result ->
+                        if (result != android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED) {
+                            runCatching {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "没能自动添加磁贴，请下拉通知栏 → 编辑快捷设置 → 添加「截屏记一笔」。",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        }
+                    }
+                }.isSuccess
+                return if (requested) {
+                    "已请求添加「截屏记一笔」磁贴；系统会弹确认框。"
+                } else {
+                    "当前系统不支持一键添加磁贴，请下拉通知栏 → 编辑快捷设置 → 添加「截屏记一笔」。"
+                }
+            }
+
             /**
              * 把小组件固定到桌面。`requestPinAppWidget` 会弹系统自己的确认框，
              * 用户点「添加」才算成功；桌面不支持固定时回一句手动路径。
@@ -335,6 +378,7 @@ class MainActivity : ComponentActivity() {
         }
         AppGraph.permissionHost = host
         target.value = targetFrom(intent)
+        consumeExternalImage(intent)
         setContent {
             MeowApp(
                 initialTarget = target.value,
@@ -347,6 +391,19 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         target.value = targetFrom(intent)
+        consumeExternalImage(intent)
+    }
+
+    /** 外部分享/打开的图片：复制 + 识别后进待确认队列，结果用 Toast 说明。 */
+    private fun consumeExternalImage(intent: Intent?) {
+        val uri = ExternalImageIntake.extract(intent) ?: return
+        if (uri == lastExternalImage) return
+        lastExternalImage = uri
+        ExternalImageIntake.handle(this, uri) { message ->
+            if (!isFinishing && !isDestroyed) {
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     override fun onResume() {
@@ -418,6 +475,9 @@ class MainActivity : ComponentActivity() {
     private fun targetFrom(intent: Intent?): DeepLinkTarget {
         launchSeq++
         val id = launchSeq
+        if (ExternalImageIntake.extract(intent) != null) {
+            return DeepLinkTarget(DeepLinkTarget.Kind.PENDING, launchId = id)
+        }
         val explicit = intent?.getStringExtra(ScreenCaptureTileService.EXTRA_ROUTE)
         if (!explicit.isNullOrEmpty()) return when (explicit) {
             BillAlarmReceiver.ROUTE_BILL_EDIT -> parseExplicitRoute("bill-edit").copy(launchId = id)

@@ -84,6 +84,18 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="tencent101983842" />
             </intent-filter>
+            <!-- 外部分享图片进来直接走票据识别；与相册选图同一条链，只进待确认队列。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
 
         <!-- 启动、深链与第三方回调使用同一个 Compose 导航容器，避免界面状态在 Activity 间丢失。 -->

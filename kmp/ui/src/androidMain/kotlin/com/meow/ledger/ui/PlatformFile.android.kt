@@ -180,6 +180,16 @@ private fun recognizeChinese(
     }.onFailure { onDone(null) }
 }
 
+/** 外部分享/打开图片的落地：复制进私有目录，返回原图绝对路径。 */
+fun importTicketImage(context: Context, uri: Uri): String? = copyOcrUri(context, uri)
+
+/** 外部图片对应的缩略图路径；没生成成功时返回空串。 */
+fun ticketThumbOf(original: String): String = thumbPathOf(original)
+
+/** 外部图片识别入口，供 App 层把分享进来的图片当票据处理。 */
+fun recognizeTicketImage(context: Context, path: String, onDone: (String?) -> Unit) =
+    recognizeChinese(context, path, onDone)
+
 @Composable
 actual fun PickImageButton(enabled: Boolean, modifier: Modifier, onPicked: (path: String, ocrText: String?) -> Unit) {
     val context = LocalContext.current

@@ -66,6 +66,10 @@ fun AutoHome(
     onKeepAlive: () -> Unit,
     onGuide: () -> Unit,
     onSettings: () -> Unit,
+    onScreenCapture: () -> String,
+    onAddTile: () -> String,
+    captureNotice: String? = null,
+    onNotice: (String?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
@@ -115,6 +119,19 @@ fun AutoHome(
             Switch(checked = enabled, onCheckedChange = onToggle)
         }
 
+        if (!captureNotice.isNullOrBlank()) {
+            Text(
+                captureNotice,
+                color = palette.textPrimary,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 4.dp)
+                    .glassCard(elevation = 1.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+        }
+
         if (!enabled) {
             Text(
                 "打开总开关后，三路采集才会生效。",
@@ -134,6 +151,12 @@ fun AutoHome(
         }
 
         Spacer(Modifier.height(8.dp))
+        MenuRow("截屏记一笔", "抓一帧屏幕，识别结果进待确认队列", true) {
+            onNotice(onScreenCapture())
+        }
+        MenuRow("添加到快捷设置", "下拉通知栏一键截屏记账", true) {
+            onNotice(onAddTile())
+        }
         MenuRow("票据识别", "选图登记或粘贴支付文本", true, onOcr)
         MenuRow("待确认队列", if (pendingCount == 0) "没有待处理的识别结果" else "$pendingCount 条等待确认", true, onPending)
         MenuRow("匹配规则", "$ruleCount 条", true, onRules)

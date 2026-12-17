@@ -106,7 +106,7 @@ fun MeowApp(
     val darkTheme = isDarkTheme(theme)
     SideEffect { entryHost?.updateSystemBars(darkTheme) }
     EntryNavHost(initialTarget = initialTarget, host = entryHost, theme = theme) { target ->
-        MainApp(target = target, theme = theme, onTheme = { theme = it })
+        MainApp(target = target, theme = theme, entryHost = entryHost, onTheme = { theme = it })
     }
 }
 
@@ -114,6 +114,7 @@ fun MeowApp(
 private fun MainApp(
     target: DeepLinkTarget,
     theme: String,
+    entryHost: EntryHost?,
     onTheme: (String) -> Unit,
 ) {
     val settings = SettingsStore(AppGraph.database)
@@ -196,6 +197,8 @@ private fun MainApp(
     var mineShortcut by rememberSaveable { mutableStateOf("") }
     var captureSource by rememberSaveable { mutableStateOf("") }
     var captureMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    // 截屏/磁贴的返回文案：下次进自动记账首页时展示，用户看到结果后清空。
+    var captureNotice by rememberSaveable { mutableStateOf<String?>(null) }
     // 上下文引导不持久化「跳过」：本次会话里同一功能不重复弹，下次启动仍可提醒。
     var permissionFeature by remember { mutableStateOf("") }
     val skippedPermissionFeatures = remember { mutableSetOf<String>() }
@@ -527,6 +530,7 @@ private fun MainApp(
                             onWatchApps = { watchApps = it },
                             onBack = { leaveAutoPage() },
                             onOpenPending = { autoPage = "pending" },
+                            onOpenOcr = { autoPage = "ocr"; ensureFeaturePermissions("ocr") },
                         )
                     } else {
                         AutoHome(
@@ -553,6 +557,13 @@ private fun MainApp(
                             onKeepAlive = { autoPage = "keepalive"; ensureFeaturePermissions("keep_alive") },
                             onGuide = { autoPage = "guide"; ensureFeaturePermissions("auto_capture") },
                             onSettings = { autoPage = "settings"; ensureFeaturePermissions("auto_capture") },
+                            onScreenCapture = { entryHost?.startScreenCapture() ?: "当前环境不支持截屏采集。" },
+                            onAddTile = {
+                                entryHost?.requestAddCaptureTile()
+                                    ?: "当前系统不支持一键添加磁贴，请下拉通知栏 → 编辑快捷设置 → 添加「截屏记一笔」。"
+                            },
+                            captureNotice = captureNotice,
+                            onNotice = { captureNotice = it },
                         )
                     }
                     else -> if (minePage.isNotEmpty()) {
@@ -689,6 +700,7 @@ private fun AutoPages(
     onWatchApps: (Set<String>) -> Unit,
     onBack: () -> Unit,
     onOpenPending: () -> Unit,
+    onOpenOcr: () -> Unit,
 ) {
     when (page) {
         "capture" -> CapturePage(captureSource, captureMessage, onBack) { text ->
@@ -706,15 +718,20 @@ private fun AutoPages(
         )
         "pending" -> {
             val pending = auto.pending()
+            val pendingBooks = remember { BookRepository(AppGraph.database) }
             PendingPage(
                 events = pending,
                 categories = categories,
+                assets = AssetRepository(AppGraph.database).visible(),
+                books = pendingBooks.books().map { it.id to it.name },
+                tags = TagRepository(AppGraph.database).list(pendingBooks.defaultBookId()),
                 // 一次查完事件和图片，避免每条事件重复打库。
                 imageCounts = pending.associate { it.id to auto.imagesOf(it.id).size },
                 thumbPaths = pending.associate { e ->
                     e.id to auto.imagesOf(e.id).map { img -> img.thumb_path.ifBlank { img.path } }
                 },
                 onBack = onBack,
+                onOpenOcr = onOpenOcr,
                 onConfirmOne = { id, edit -> auto.pendingById(id)?.let { auto.confirm(it, edit = edit) } },
                 onBatchConfirm = { ids, edits -> auto.confirmAll(ids, edits) },
                 onBatchIgnore = { ids -> auto.ignoreAll(ids) },
