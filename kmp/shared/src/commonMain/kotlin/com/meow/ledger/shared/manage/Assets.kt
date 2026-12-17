@@ -2,7 +2,16 @@ package com.meow.ledger.shared.manage
 
 import com.meow.ledger.shared.db.Assets
 import com.meow.ledger.shared.db.MeowDatabase
+import com.meow.ledger.shared.auto.billDayOf
 import com.meow.ledger.shared.bills.assetDeltas
+import com.meow.ledger.shared.bills.centsToYuan
+import com.meow.ledger.shared.bills.newClientId
+import com.meow.ledger.shared.network.SyncEngine
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.buildJsonObject
+import kotlin.math.abs
 
 /** 账户大类：资金 / 信用 / 充值 / 借款。 */
 const val ASSET_CLASS_FUND = 1L
@@ -33,7 +42,7 @@ data class AssetSummary(
  * status 与 React 一致：1 可见，0 隐藏。默认现金账户（id = 1）不可删除。
  * 借据是 type = 6 的账户，还清即隐藏，不单独建表。
  */
-class AssetRepository(private val db: MeowDatabase) {
+class AssetRepository(private val db: MeowDatabase, private val sync: SyncEngine? = null) {
     private val assets get() = db.assetQueries
 
     fun types(): List<AssetType> = ASSET_TYPES
@@ -109,6 +118,7 @@ class AssetRepository(private val db: MeowDatabase) {
                 balance_cents = balanceCents,
             )
             assets.upsert(row)
+            enqueueCreate(row)
             return row
         }
         val old = one(id) ?: return null
@@ -128,20 +138,89 @@ class AssetRepository(private val db: MeowDatabase) {
             balance_cents = balanceCents,
         )
         assets.upsert(row)
+        enqueueUpdate(row)
         return row
     }
 
     /** 隐藏或恢复。 */
     fun setVisible(id: Long, visible: Boolean) {
         val old = one(id) ?: return
-        assets.upsert(old.copy(status = if (visible) VISIBLE else HIDDEN, update_date = currentTimeMillis()))
+        val now = currentTimeMillis()
+        assets.upsert(old.copy(status = if (visible) VISIBLE else HIDDEN, update_date = now))
+        enqueueWrite(
+            "FundAccount/UpdateStatus",
+            buildJsonObject {
+                put("id", JsonPrimitive(id.toString()))
+                put("status", JsonPrimitive(if (visible) "1" else "2"))
+            },
+            "asset-$id",
+        )
     }
 
     /** 硬删除。默认现金账户不可删除，已有账单保留。 */
     fun delete(id: Long): Boolean {
         if (id == DEFAULT_ASSET_ID || one(id) == null) return false
         assets.deleteOne(id)
+        enqueueWrite(
+            "FundAccount/Delete",
+            buildJsonObject {
+                put("id", JsonPrimitive(id.toString()))
+                put("isSaveBill", JsonPrimitive("true"))
+            },
+            "asset-$id",
+        )
         return true
+    }
+
+    /** 借贷页手工建账户会绕过 save，需要复用同一个 Create payload builder。 */
+    internal fun enqueueCreate(row: Assets) =
+        enqueueWrite("FundAccount/Create", fundAccountCreatePayload(row), "asset-${row.id}")
+
+    private fun enqueueUpdate(row: Assets) =
+        enqueueWrite("FundAccount/Update", fundAccountUpdatePayload(row), "asset-${row.id}")
+
+    private fun enqueueWrite(path: String, payload: JsonObject, clientId: String) {
+        val engine = sync ?: return
+        engine.enqueue(path = path, method = "POST", payload = payload, clientId = clientId)
+    }
+
+    /** `FundAccount/Create` 16 个 @Field；金额是元字符串，由 centsToYuan 精确输出。 */
+    internal fun fundAccountCreatePayload(row: Assets): JsonObject = buildJsonObject {
+        put("fundAccountId", JsonPrimitive("0"))
+        put("typeId", JsonPrimitive(row.type_id.toString()))
+        put("name", JsonPrimitive(row.name))
+        put("icon", JsonPrimitive(row.icon))
+        put("desc", JsonPrimitive(row.desc))
+        put("currency", JsonPrimitive(row.currency))
+        put("balance", JsonPrimitive(centsToYuan(row.balance_cents)))
+        put("creditLine", JsonPrimitive(centsToYuan(abs(row.credit_line))))
+        putDayOrOmit("repaymentDate", row.repayment_date)
+        putDayOrOmit("statementDate", row.statement_date)
+        put("isRemind", JsonPrimitive(boolText(row.is_remind == 1L)))
+        put("isTotalAssets", JsonPrimitive(boolText(row.is_total_assets == 1L)))
+        put("isNextBills", JsonPrimitive(boolText(row.is_next_bills == 1L)))
+        put("clientId", JsonPrimitive(newClientId()))
+        put("type", JsonPrimitive(row.type.toString()))
+        putTimeOrOmit("day", row.create_date)
+    }
+
+    /** `FundAccount/Update` 无 typeId/type，多 isCreateBill；账户本地改余额不生成账单。 */
+    internal fun fundAccountUpdatePayload(row: Assets): JsonObject = buildJsonObject {
+        put("fundAccountId", JsonPrimitive(row.id.toString()))
+        put("name", JsonPrimitive(row.name))
+        put("icon", JsonPrimitive(row.icon))
+        put("desc", JsonPrimitive(row.desc))
+        put("currency", JsonPrimitive(row.currency))
+        put("balance", JsonPrimitive(centsToYuan(row.balance_cents)))
+        put("creditLine", JsonPrimitive(centsToYuan(abs(row.credit_line))))
+        putDayOrOmit("repaymentDate", row.repayment_date)
+        putDayOrOmit("statementDate", row.statement_date)
+        put("isRemind", JsonPrimitive(boolText(row.is_remind == 1L)))
+        put("isTotalAssets", JsonPrimitive(boolText(row.is_total_assets == 1L)))
+        put("isNextBills", JsonPrimitive(boolText(row.is_next_bills == 1L)))
+        put("clientId", JsonPrimitive("asset-${row.id}"))
+        put("isCreateBill", JsonPrimitive("false"))
+        putTimeOrOmit("day", row.update_date)
     }
 
     /**
@@ -200,6 +279,24 @@ data class AssetFlowRow(
 )
 
 private fun currentTimeMillis(): Long = System.currentTimeMillis()
+
+private fun JsonObjectBuilder.putDayOrOmit(key: String, value: Long) {
+    if (value > 0) put(key, JsonPrimitive(value.toString()))
+}
+
+private fun JsonObjectBuilder.putTimeOrOmit(key: String, millis: Long) {
+    if (millis > 0) put(key, JsonPrimitive(dayTimeText(millis)))
+}
+
+private fun boolText(value: Boolean): String = if (value) "true" else "false"
+
+/** 毫秒 → yyyyMMddHHmmss；纯整数运算，JVM 可测，不依赖 SimpleDateFormat。 */
+internal fun dayTimeText(millis: Long): String {
+    val day = billDayOf(millis)
+    val secs = ((millis / 1000) % 86_400).toInt().let { if (it < 0) it + 86_400 else it }
+    fun two(value: Int) = value.toString().padStart(2, '0')
+    return "$day${two(secs / 3600)}${two(secs / 60 % 60)}${two(secs % 60)}"
+}
 
 const val DEFAULT_ASSET_ID = 1L
 private const val VISIBLE = 1L

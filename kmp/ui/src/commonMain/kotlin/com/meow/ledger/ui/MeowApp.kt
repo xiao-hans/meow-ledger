@@ -852,7 +852,7 @@ private fun MinePages(
             scannedCode = AppGraph.scanResult,
             onConsumeScannedCode = { AppGraph.scanResult = null },
         )
-        page.startsWith("asset") -> AssetsPage(AssetRepository(database), page, onOpen, onBack, onLedgerChanged, onCompose)
+        page.startsWith("asset") -> AssetsPage(AssetRepository(database, AppGraph.sync), page, onOpen, onBack, onLedgerChanged, onCompose)
         page.startsWith("categor") || page.startsWith("tag") -> CatalogPage(
             CatalogRepository(database),
             page,

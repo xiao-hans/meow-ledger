@@ -152,6 +152,7 @@ class LoanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
             val bill = loanBill(row.id, money, borrowDay, billType, loanIsSource, cash, desc)
             BillsRepository(db, sync).saveWithBalance(bill)
         }
+        AssetRepository(db, sync).enqueueCreate(row)
         return row
     }
 
