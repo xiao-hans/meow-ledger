@@ -2,6 +2,7 @@ package com.meow.ledger.ui.manage
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,11 +29,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.datetime.toLocalDateTime
 import com.meow.ledger.shared.bills.centsToYuan
 import com.meow.ledger.shared.bills.toCents
 import com.meow.ledger.shared.db.Installment_item
+import com.meow.ledger.shared.manage.DEFAULT_BOOK_ID
 import com.meow.ledger.shared.manage.INSTALLMENT_PAID_OFF
 import com.meow.ledger.shared.manage.PlanRepository
+import com.meow.ledger.shared.manage.dayToMillis
+import com.meow.ledger.shared.stats.validStatsDay
 import com.meow.ledger.ui.auto.ActionButton
 import com.meow.ledger.ui.auto.BackHeader
 import com.meow.ledger.ui.theme.LocalPalette
@@ -85,8 +90,23 @@ internal fun InstallmentEdit(repo: PlanRepository, onBack: () -> Unit) {
     var remainderProcessType by rememberSaveable { mutableStateOf(0L) }
     var desc by rememberSaveable { mutableStateOf("") }
     var tagIds by rememberSaveable { mutableStateOf("") }
+    var startDay by rememberSaveable { mutableStateOf("") }
     var notInBudget by rememberSaveable { mutableStateOf(false) }
+    var deductionAssetId by rememberSaveable { mutableStateOf(0L) }
+    var bookId by rememberSaveable { mutableStateOf(0L) }
+    var memberCateId by rememberSaveable { mutableStateOf(0L) }
+    var choosing by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+
+    val books = remember { repo.books() }
+    val assets = remember { repo.assets() }
+    val effectiveBookId = bookId.takeIf { it > 0 } ?: books.firstOrNull()?.id ?: DEFAULT_BOOK_ID
+    val categories = remember(effectiveBookId) { repo.categories(1L, effectiveBookId) }
+    val effectiveAssetId = deductionAssetId.takeIf { it > 0 } ?: assets.firstOrNull()?.id ?: 0L
+    val effectiveCateId = memberCateId.takeIf { it > 0 } ?: categories.firstOrNull { it.id == 9L }?.id ?: categories.firstOrNull()?.id ?: 9L
+    val tags = remember(effectiveBookId) { repo.tags(effectiveBookId) }
+    val selectedTagIds = tagIds.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
     Column(Modifier.fillMaxSize().background(palette.appBg)) {
         BackHeader("新建分期", onBack)
         Column(
@@ -95,27 +115,57 @@ internal fun InstallmentEdit(repo: PlanRepository, onBack: () -> Unit) {
         ) {
             Field("名称", name, { name = it }, "例如：手机分期")
             Field("金额（元）", money, { money = it }, "0.00")
-            Field("期数（2-60）", count, { count = it.filter(Char::isDigit).take(2) }, "12")
+            Field("期数（1-360）", count, { count = it.filter(Char::isDigit).take(3) }, "12")
             Field("利息（元，可选）", interest, { interest = it }, "0.00")
+
+            Text("扣款账户", color = palette.textSecondary, fontSize = 12.sp)
+            Text(assets.firstOrNull { it.id == effectiveAssetId }?.name ?: "未选择", color = palette.textPrimary, fontSize = 14.sp)
+            ChoiceChip("选择扣款账户", deductionAssetId > 0) {
+                if (assets.isNotEmpty()) choosing = "asset"
+            }
+
+            Text("账本", color = palette.textSecondary, fontSize = 12.sp)
+            Text(books.firstOrNull { it.id == effectiveBookId }?.name ?: effectiveBookId.toString(), color = palette.textPrimary, fontSize = 14.sp)
+            ChoiceChip("选择账本", bookId > 0) {
+                if (books.isNotEmpty()) choosing = "book"
+            }
+
+            Text("分类", color = palette.textSecondary, fontSize = 12.sp)
+            Text(categories.firstOrNull { it.id == effectiveCateId }?.title ?: effectiveCateId.toString(), color = palette.textPrimary, fontSize = 14.sp)
+            ChoiceChip("选择分类", memberCateId > 0) {
+                if (categories.isNotEmpty()) choosing = "category"
+            }
+
+            Field("标签", selectedTagIds.joinToString("、") { id ->
+                tags.firstOrNull { it.tag_id == id.toLongOrNull() }?.name ?: "已删除标签"
+            }, null, "点击选择")
+            ChoiceChip("选择标签", tagIds.isNotEmpty()) {
+                if (tags.isNotEmpty()) choosing = "tag"
+            }
+
+            Field("开始日期 yyyyMMdd", startDay, { startDay = it.filter(Char::isDigit).take(8) }, "默认今天")
             Field("备注", desc, { desc = it }, "可选")
-            Field("标签 ID（逗号分隔）", tagIds, { tagIds = it }, "1,2")
             Text("利息分摊", color = palette.textSecondary, fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChoiceChip("按期", interestType == 0L) { interestType = 0 }
-                ChoiceChip("首期", interestType == 1L) { interestType = 1 }
-                ChoiceChip("末期", interestType == 2L) { interestType = 2 }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0L to "按期", 1L to "首期", 2L to "末期").forEach { (value, label) ->
+                    ChoiceChip(label, interestType == value) { interestType = value }
+                }
             }
             Text("余数处理", color = palette.textSecondary, fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0L to "不计", 1L to "首期", 2L to "末期", 3L to "首期(舍入)", 4L to "末期(舍入)", 5L to "首期(四舍五入)", 6L to "末期(四舍五入)").forEach { (value, label) ->
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    0L to "不计", 1L to "均分-首期", 2L to "均分-末期",
+                    3L to "四舍五入-首期", 4L to "四舍五入-末期",
+                    5L to "取整-首期", 6L to "取整-末期",
+                ).forEach { (value, label) ->
                     ChoiceChip(label, remainderProcessType == value) { remainderProcessType = value }
                 }
             }
-            Row(Modifier.clickable { notInBudget = !notInBudget }, verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clickable { notInBudget = !notInBudget }, verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(
                     checked = notInBudget,
                     onCheckedChange = { notInBudget = it },
-                    colors = CheckboxDefaults.colors(checkedColor = palette.brand, uncheckedColor = palette.textSecondary),
+                    colors = CheckboxDefaults.colors(checkedColor = palette.brand),
                 )
                 Text("不计入预算", color = palette.textPrimary, fontSize = 13.sp)
             }
@@ -125,61 +175,150 @@ internal fun InstallmentEdit(repo: PlanRepository, onBack: () -> Unit) {
             ActionButton("保存", true) {
                 val cents = toCents(money)
                 val periods = count.toIntOrNull() ?: 0
-                if (cents == null || cents <= 0) { error = "请填写大于 0 的金额"; return@ActionButton }
-                if (periods !in 2..60) { error = "期数要在 2 到 60 之间"; return@ActionButton }
-                repo.createInstallment(
-                    name, cents, periods, toCents(interest) ?: 0,
-                    interestType = interestType, remainderProcessType = remainderProcessType,
-                    desc = desc, tagIds = tagIds, notInBudget = notInBudget,
-                )
-                onBack()
+                val interestCents = toCents(interest) ?: 0
+                val day = startDay.toLongOrNull() ?: 0L
+                when {
+                    cents == null || cents <= 0L -> error = "请输入有效金额（最多两位小数）"
+                    periods !in 1..360 -> error = "期数需为 1-360"
+                    interestCents < 0 -> error = "利息不能为负数"
+                    startDay.isNotEmpty() && (day == 0L || !validStatsDay(day) || dayToMillis(day) == 0L) -> error = "开始日期无效"
+                    else -> {
+                        repo.createInstallment(
+                            name, cents, periods, interestCents,
+                            deductionAssetId = effectiveAssetId,
+                            interestType = interestType,
+                            remainderProcessType = remainderProcessType,
+                            bookId = effectiveBookId,
+                            memberCateId = effectiveCateId,
+                            desc = desc,
+                            tagIds = tagIds,
+                            startDate = if (day == 0L) 0L else dayToMillis(day),
+                            notInBudget = notInBudget,
+                        )
+                        onBack()
+                    }
+                }
             }
         }
+    }
+
+    when (choosing) {
+        "asset" -> ChoiceSheet(
+            title = "扣款账户",
+            options = assets.map { it.name },
+            onChoose = { deductionAssetId = assets.getOrNull(it)?.id ?: 0L; choosing = "" },
+            onDismiss = { choosing = "" },
+        )
+        "book" -> ChoiceSheet(
+            title = "账本",
+            options = books.map { it.name },
+            onChoose = { bookId = books.getOrNull(it)?.id ?: 0L; choosing = "" },
+            onDismiss = { choosing = "" },
+        )
+        "category" -> ChoiceSheet(
+            title = "分类",
+            options = categories.map { it.title },
+            onChoose = { memberCateId = categories.getOrNull(it)?.id ?: 0L; choosing = "" },
+            onDismiss = { choosing = "" },
+        )
+        "tag" -> MultiChoiceSheet(
+            title = "标签",
+            options = tags.map { it.name },
+            selected = tags.mapIndexed { index, tag -> index to tag.tag_id.toString() }
+                .filter { it.second in selectedTagIds }.map { it.first }.toSet(),
+            onToggle = { index ->
+                val id = tags.getOrNull(index)?.tag_id?.toString() ?: return@MultiChoiceSheet
+                val next = if (id in selectedTagIds) selectedTagIds - id else selectedTagIds + id
+                tagIds = next.joinToString(",")
+            },
+            onDismiss = { choosing = "" },
+        )
     }
 }
 
 @Composable
-internal fun InstallmentDetail(repo: PlanRepository, id: String, onBack: () -> Unit) {
+internal fun InstallmentDetail(
+    repo: PlanRepository,
+    id: String,
+    onOpen: (String) -> Unit = {},
+    onBack: () -> Unit,
+    onLedgerChanged: () -> Unit = {},
+) {
     val palette = LocalPalette.current
     var version by remember { mutableStateOf(0) }
     val plan = remember(version) { repo.installment(id) }
-    var confirm by remember { mutableStateOf("") }
-    if (plan == null) { Missing("分期不存在", onBack); return }
+    if (plan == null) {
+        Missing("分期不存在", onBack)
+        return
+    }
     val items = remember(version) { repo.installmentItems(id) }
+    val books = remember(version) { repo.books() }
+    val tags = remember(version) { repo.tags(plan.book_id) }
+    val categories = remember(version) { repo.categories(1L, plan.book_id) }
+    var deleteDialog by remember { mutableStateOf(false) }
+
+    val bookName = books.firstOrNull { it.id == plan.book_id }?.name ?: plan.book_id.toString()
+    val categoryName = categories.firstOrNull { it.id == plan.member_cate_id }?.title ?: plan.member_cate_id.toString()
+    val tagNames = plan.tag_ids.split(',').mapNotNull { raw ->
+        val tagId = raw.trim().toLongOrNull() ?: return@mapNotNull null
+        tags.firstOrNull { it.tag_id == tagId }?.name
+    }
+
     Column(Modifier.fillMaxSize().background(palette.appBg)) {
-        BackHeader(plan.name, onBack)
+        BackHeader("分期详情", onBack)
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             GlassCard {
+                Text(plan.name, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "剩余 ${(plan.total_count - plan.executed_count).coerceAtLeast(0)} 期 / 共 ${plan.total_count} 期",
+                    color = palette.textPrimary, fontSize = 13.sp,
+                )
                 Text("总额 ${centsToYuan(plan.money)} 元 · 利息 ${centsToYuan(plan.interest)} 元", color = palette.textPrimary, fontSize = 14.sp)
-                Text("剩余 ${centsToYuan(plan.remaining_money)} 元", color = palette.textSecondary, fontSize = 12.sp)
-                Text("账本 ${plan.book_id} · 分类 ${plan.member_cate_id}", color = palette.textSecondary, fontSize = 12.sp)
+                Text("剩余本金 ${centsToYuan(plan.remaining_money)} 元 · 剩余利息 ${centsToYuan(plan.remaining_interest)} 元", color = palette.textSecondary, fontSize = 12.sp)
+                Text("账本 $bookName · 分类 $categoryName", color = palette.textSecondary, fontSize = 12.sp)
                 if (plan.desc.isNotEmpty()) Text(plan.desc, color = palette.textSecondary, fontSize = 12.sp)
-                if (plan.tag_ids.isNotEmpty()) Text("标签 ${plan.tag_ids}", color = palette.textSecondary, fontSize = 12.sp)
+                if (tagNames.isNotEmpty()) Text("标签 ${tagNames.joinToString("、")}", color = palette.textSecondary, fontSize = 12.sp)
                 if (plan.not_in_budget == 1L) Text("不计入预算", color = palette.textSecondary, fontSize = 12.sp)
+            }
+            if (items.isEmpty()) {
+                Empty("暂无每期明细", "提前结清可以一次性处理剩余期数", "提前结清") {
+                    onOpen("installment-settle:$id")
+                }
             }
             items.forEach { PeriodRow(it) }
         }
-        if (confirm.isEmpty()) {
-            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f)) {
-                    ActionButton("提前结清", plan.status != INSTALLMENT_PAID_OFF) { confirm = "payoff" }
+        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f)) {
+                ActionButton("提前结清", plan.status != INSTALLMENT_PAID_OFF) {
+                    onOpen("installment-settle:$id")
                 }
-                Box(Modifier.weight(1f)) { ActionButton("删除分期", true) { confirm = "delete" } }
             }
-        } else {
-            ConfirmBar(
-                text = if (confirm == "payoff") "结清后剩余金额与利息都会归零。" else "删除分期不会删掉已入账的账单。",
-                onCancel = { confirm = "" },
-                onConfirm = {
-                    if (confirm == "payoff") { repo.payOff(id); version += 1 } else { repo.deleteInstallment(id); onBack() }
-                    confirm = ""
-                },
-                danger = true,
-            )
+            Box(Modifier.weight(1f)) { ActionButton("删除分期", true) { deleteDialog = true } }
         }
+    }
+
+    if (deleteDialog) {
+        TwoChoiceDangerDialog(
+            title = "删除分期",
+            message = "请确认删除分期计划处理方式，删除后不再执行，请谨慎选择！\n选择「删除计划和历史账单」时，历史账单与其资产余额变动会一起撤销。",
+            primaryLabel = "仅删除计划",
+            onPrimary = {
+                repo.deleteInstallment(id, deleteBills = false)
+                onLedgerChanged()
+                onBack()
+            },
+            secondaryLabel = "删除计划和历史账单",
+            onSecondary = {
+                repo.deleteInstallment(id, deleteBills = true)
+                onLedgerChanged()
+                onBack()
+            },
+            onDismiss = { deleteDialog = false },
+        )
     }
 }
 
@@ -187,9 +326,67 @@ internal fun InstallmentDetail(repo: PlanRepository, id: String, onBack: () -> U
 internal fun PeriodRow(item: Installment_item) {
     val palette = LocalPalette.current
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("第 ${item.num} 期", color = palette.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        Text("${centsToYuan(item.money)} 元", color = palette.textPrimary, fontSize = 14.sp)
+        Column(Modifier.weight(1f)) {
+            Text("第 ${item.num} 期", color = palette.textPrimary, fontSize = 14.sp)
+            Text(
+                if (item.execute_date > 0) isoDayText(item.execute_date) else "执行日待生成",
+                color = palette.textSecondary, fontSize = 12.sp,
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text("${centsToYuan(item.money)} 元", color = palette.textPrimary, fontSize = 14.sp)
+            if (item.interest > 0) Text("利息 ${centsToYuan(item.interest)} 元", color = palette.textSecondary, fontSize = 12.sp)
+        }
         Spacer(Modifier.width(10.dp))
         StatusChip(if (item.status == 1L) "已还" else "待还")
     }
+}
+
+/** yyyy-MM-dd 文本；只在有真实执行日时调用。 */
+private fun isoDayText(millis: Long): String {
+    val date = kotlinx.datetime.Instant.fromEpochMilliseconds(millis)
+        .toLocalDateTime(kotlinx.datetime.TimeZone.UTC).date
+    return buildString {
+        append(date.year).append('-')
+        append(date.monthNumber.toString().padStart(2, '0')).append('-')
+        append(date.dayOfMonth.toString().padStart(2, '0'))
+    }
+}
+
+/** 多选标签弹窗：确认关闭，点选项即时切换，不引入自定义 Saver。 */
+@Composable
+private fun MultiChoiceSheet(
+    title: String,
+    options: List<String>,
+    selected: Set<Int>,
+    onToggle: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.cardBg,
+        title = { Text(title, color = palette.textPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                options.forEachIndexed { index, option ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onToggle(index) }.padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = index in selected,
+                            onCheckedChange = null,
+                            colors = CheckboxDefaults.colors(checkedColor = palette.brand),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(option, color = palette.textPrimary, fontSize = 14.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) { Text("完成", color = palette.brand) }
+        },
+    )
 }

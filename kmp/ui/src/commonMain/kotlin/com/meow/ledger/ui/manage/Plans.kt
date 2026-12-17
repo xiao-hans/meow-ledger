@@ -46,7 +46,7 @@ fun PlansPage(
         page == "installments" -> InstallmentList(repo, onOpen, onBack)
         page == "installment-new" -> InstallmentEdit(repo, onBack)
         page.startsWith("installment-settle:") -> InstallmentSettle(repo, planId, onBack, onLedgerChanged)
-        page.startsWith("installment:") -> InstallmentDetail(repo, planId, onBack)
+        page.startsWith("installment:") -> InstallmentDetail(repo, planId, onOpen = onOpen, onBack = onBack, onLedgerChanged = onLedgerChanged)
         page == "save-plans" -> SavePlanList(repo, onOpen, onBack)
         page == "wishes" -> WishList(repo, onBack)
         page == "save-plan-new" -> SavePlanEdit(repo, "", onBack)
