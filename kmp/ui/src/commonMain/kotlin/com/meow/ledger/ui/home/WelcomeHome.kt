@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.meow.ledger.shared.bills.DayGroup
 import com.meow.ledger.shared.bills.MonthSummary
+import com.meow.ledger.shared.bills.logicalMonthOf
+import com.meow.ledger.shared.bills.monthPeriod
 import com.meow.ledger.ui.theme.AppTypography
 import com.meow.ledger.ui.theme.LocalPalette
 import com.meow.ledger.ui.theme.NotebookRootColumn
@@ -53,10 +55,11 @@ fun WelcomeHome(
     onPending: () -> Unit,
     onOpenBill: (String) -> Unit,
     modifier: Modifier = Modifier,
+    monthStartDate: Int = 1,
 ) {
     val palette = LocalPalette.current
-    val isCurrentMonth = month == (today / 100).toInt()
-    val stampDay = if (isCurrentMonth) today else month * 100L + 1
+    val isCurrentMonth = month == logicalMonthOf(today, monthStartDate)
+    val stampDay = if (isCurrentMonth) today else monthPeriod(month, monthStartDate).from
     val periodLabel = if (isCurrentMonth) "本月" else "${month / 100}年${month % 100}月"
     NotebookRootColumn(
         modifier = modifier,

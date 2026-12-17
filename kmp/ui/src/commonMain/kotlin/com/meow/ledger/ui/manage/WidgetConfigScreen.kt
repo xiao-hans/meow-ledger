@@ -83,7 +83,7 @@ fun WidgetConfigScreen(
                     FilterChip(item.id == size, { size = item.id }, { Text(item.name) })
                 }
             }
-            val preview = repo.preview(kind, today / 100, today)
+            val preview = repo.preview(kind, repo.logicalMonthOf(today).toLong(), today)
             Text("预览", color = palette.textSecondary, fontSize = 12.sp)
             Text(
                 preview.firstLabel + " " + widgetValue(preview.firstValue, preview.firstMoney) +

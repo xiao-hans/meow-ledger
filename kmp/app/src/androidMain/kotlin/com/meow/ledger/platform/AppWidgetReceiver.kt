@@ -38,12 +38,13 @@ class AppWidgetReceiver : AppWidgetProvider() {
         try {
             val driver = AndroidSqliteDriver(MeowDatabase.Schema, context, "meow_ledger.db")
             val db = MeowDatabase(driver)
-            widgetRepo = WidgetRepository(db)
+            val repo = WidgetRepository(db)
+            widgetRepo = repo
             val summary = BillsRepository(db).daySum(day)
             expense = summary.expense
             income = summary.income
             val rows = widgetRepo.extraRows()
-            val ym = day / 100
+            val ym = repo.logicalMonthOf(day).toLong()
             if (WIDGET_ROW_BUDGET in rows) {
                 val view = BudgetRepository(db).view(ym)
                 extras[WIDGET_ROW_BUDGET] = "预算 " + money(view.effectiveTotal) + " · 已用 " + money(view.spent)
@@ -54,7 +55,7 @@ class AppWidgetReceiver : AppWidgetProvider() {
             }
             if (WIDGET_ROW_REFUND in rows) {
                 val sum = RefundRepository(db).all()
-                    .filter { it.status == 0L && it.day / 100 == ym }
+                    .filter { it.status == 0L && repo.logicalMonthOf(it.day).toLong() == ym }
                     .sumOf { it.money }
                 extras[WIDGET_ROW_REFUND] = "本月退款 " + money(sum)
             }
@@ -65,7 +66,7 @@ class AppWidgetReceiver : AppWidgetProvider() {
             val preview = runCatching {
                 val repo = widgetRepo ?: return@runCatching null
                 val row = repo.bindingOf(id)?.let { repo.get(it) } ?: return@runCatching null
-                repo.preview(row.kind, day / 100, day)
+                repo.preview(row.kind, repo.logicalMonthOf(day).toLong(), day)
             }.getOrNull()
             render(context, appWidgetManager, id, expense, income, extras, preview)
         }

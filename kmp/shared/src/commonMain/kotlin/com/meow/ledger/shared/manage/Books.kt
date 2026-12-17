@@ -3,6 +3,7 @@ package com.meow.ledger.shared.manage
 import com.meow.ledger.shared.db.Bill_book
 import com.meow.ledger.shared.db.MeowDatabase
 import com.meow.ledger.shared.db.Member_book
+import com.meow.ledger.shared.bills.normalizeMonthStartDate
 import kotlin.math.abs
 import com.meow.ledger.shared.db.User_setting
 
@@ -38,6 +39,16 @@ class BookRepository(private val db: MeowDatabase) {
         db.bookQueries.selectAll().executeAsList().filter { roleOfOrNull(it.id) != null }
 
     fun book(id: Long): Bill_book? = db.bookQueries.selectOne(id).executeAsOneOrNull()
+
+    /** bookId<=0 或账本不存在 → 1（自然月）。 */
+    fun monthStartDate(bookId: Long): Int {
+        if (bookId <= 0) return 1
+        val row = db.bookQueries.selectOne(bookId).executeAsOneOrNull() ?: return 1
+        return normalizeMonthStartDate(row.month_start_date.toInt())
+    }
+
+    /** 默认账本的月起始日；默认账本也不存在时回退 1。 */
+    fun defaultMonthStartDate(): Int = monthStartDate(defaultBookId())
 
     fun members(bookId: Long): List<Member_book> = db.memberQueries.selectMembers(bookId).executeAsList()
 

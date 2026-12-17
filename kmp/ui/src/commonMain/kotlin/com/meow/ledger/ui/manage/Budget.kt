@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.meow.ledger.shared.bills.centsToYuan
+import com.meow.ledger.shared.bills.logicalMonthOf
 import com.meow.ledger.shared.bills.netPaid
 import com.meow.ledger.shared.bills.toCents
 import com.meow.ledger.shared.manage.BudgetRepository
@@ -69,18 +70,21 @@ fun BudgetPage(
     onSelectBook: (Long) -> Unit,
     onMonthDelta: (Int) -> Unit,
     onCompose: () -> Unit = {},
+    monthStartDate: Int = 1,
 ) {
     var budgetRevision by remember { mutableIntStateOf(0) }
     val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
     val today = now.date.year * 10000L + now.monthNumber * 100L + now.dayOfMonth
-    val currentMonth = now.date.year * 100L + now.monthNumber
+    val currentMonth = logicalMonthOf(today, monthStartDate).toLong()
     // 只在看当月时补跑上月结转：翻历史月份不应该凭空生成新预算行。
-    LaunchedEffect(page, month, bookId) {
+    LaunchedEffect(page, month, bookId, monthStartDate) {
         if (page == "budget" && month == currentMonth && repo.ensureCarryOver(month, bookId) != null) {
             budgetRevision++
         }
     }
-    val view = remember(page, month, bookId, budgetRevision) { repo.view(month, bookId) }
+    val view = remember(page, month, bookId, budgetRevision, monthStartDate) {
+        repo.view(month, bookId, monthStartDate)
+    }
     val backToBudget: () -> Unit = { onOpen("budget") }
     when {
         page == "budget-set" -> MonthBudgetEdit(
@@ -180,7 +184,7 @@ private fun BudgetHome(
     var confirmYearCopy by remember { mutableStateOf(false) }
     val currentYear = (view.yearMonth / 100).toInt()
     val fromYear = currentYear - 1
-    val days = remainingDays(view.yearMonth, today)
+    val days = remainingDays(view.yearMonth, today, view.monthStartDate)
     val perDay = dailyAvailable(view.remaining, days)
     Column(Modifier.fillMaxSize().background(palette.appBg)) {
         BackHeader("预算", onBack)

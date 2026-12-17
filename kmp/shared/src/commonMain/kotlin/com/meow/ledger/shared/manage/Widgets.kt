@@ -2,6 +2,8 @@ package com.meow.ledger.shared.manage
 
 import com.meow.ledger.shared.bills.TYPE_EXPENSE
 import com.meow.ledger.shared.bills.TYPE_INCOME
+import com.meow.ledger.shared.bills.logicalMonthOf
+import com.meow.ledger.shared.bills.monthPeriod
 import com.meow.ledger.shared.bills.netPaid
 import com.meow.ledger.shared.db.MeowDatabase
 import com.meow.ledger.shared.db.Widget_user
@@ -67,6 +69,12 @@ const val KEY_WIDGET_PIN_SIZE = "widget_pin_size"
 
 /** 桌面小组件的本地配置。只写本地表，不挂到系统桌面。 */
 class WidgetRepository(private val db: MeowDatabase) {
+
+    /** 默认账本的月起始日；默认账本不存在回退 1。 */
+    fun monthStartDate(): Int = books().monthStartDate(books().defaultBookId())
+
+    /** day 归属的逻辑月，按默认账本的月起始日。 */
+    fun logicalMonthOf(day: Long): Int = logicalMonthOf(day, monthStartDate())
 
     /** 桌面小组件显示的额外行。 */
     fun extraRows(): Set<String> =
@@ -155,9 +163,8 @@ class WidgetRepository(private val db: MeowDatabase) {
     }
 
     private fun month(yearMonth: Long): WidgetPreview {
-        val from = yearMonth * 100 + 1
-        val to = yearMonth * 100 + 31
-        val bills = db.billQueries.selectByRange(0, from, to).executeAsList()
+        val window = monthPeriod(yearMonth.toInt(), monthStartDate())
+        val bills = db.billQueries.selectByRange(0, window.from, window.to).executeAsList()
         val expense = bills.filter { it.type == TYPE_EXPENSE }.sumOf { netPaid(it.money, refunded(it.client_id)) }
         val income = bills.filter { it.type == TYPE_INCOME }.sumOf { it.money }
         return WidgetPreview("支出", expense, "收入", income)
@@ -223,4 +230,6 @@ class WidgetRepository(private val db: MeowDatabase) {
 
     private fun refunded(clientId: String): Long =
         db.refundQueries.selectByBill(clientId).executeAsList().sumOf { it.money }
+
+    private fun books(): BookRepository = BookRepository(db)
 }

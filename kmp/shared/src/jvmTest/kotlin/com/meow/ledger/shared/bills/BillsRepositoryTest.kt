@@ -66,4 +66,46 @@ class BillsRepositoryTest {
         assertEquals(listOf("工资", "奖金", "理财", "其他收入"), categories.ofType(TYPE_INCOME).map { it.title })
         assertTrue(categories.ofType(TYPE_EXPENSE).first().title == "餐饮")
     }
+
+    private fun seedMonthStartBills(repository: BillsRepository) {
+        repository.save(bill("a", 1000, TYPE_EXPENSE, 20261114, "上月末"))
+        repository.save(bill("b", 2000, TYPE_EXPENSE, 20261115, "本月首日"))
+        repository.save(bill("c", 3000, TYPE_EXPENSE, 20261214, "本月末日"))
+        repository.save(bill("d", 4000, TYPE_EXPENSE, 20261215, "下月首日"))
+    }
+
+    @Test
+    fun monthWithStartDayUsesLogicalWindow() {
+        val repository = BillsRepository(database())
+        seedMonthStartBills(repository)
+
+        val view = repository.month(202611, bookId = 1, monthStartDate = 15)
+
+        assertEquals(2, view.summary.count)
+        assertEquals(5000, view.summary.expense)
+        assertEquals(listOf(20261115L, 20261214L), view.groups.map { it.day }.sorted())
+    }
+
+    @Test
+    fun monthOfPreviousLogicalMonthOwnsBoundary() {
+        val repository = BillsRepository(database())
+        seedMonthStartBills(repository)
+
+        val view = repository.month(202610, bookId = 1, monthStartDate = 15)
+
+        assertEquals(1, view.summary.count)
+        assertEquals(1000, view.summary.expense)
+        assertEquals(listOf(20261114L), view.groups.map { it.day }.sorted())
+    }
+
+    @Test
+    fun monthFallsBackToNaturalMonthForAllBooks() {
+        val repository = BillsRepository(database())
+        seedMonthStartBills(repository)
+
+        val view = repository.month(202611, bookId = 0)
+
+        assertEquals(2, view.summary.count)
+        assertEquals(3000, view.summary.expense)
+    }
 }

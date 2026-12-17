@@ -38,6 +38,8 @@ import com.meow.ledger.shared.bills.RefundTooLarge
 import com.meow.ledger.shared.bills.TYPE_EXPENSE
 import com.meow.ledger.shared.bills.clearLocalData
 import com.meow.ledger.shared.bills.ensureLedgerDefaults
+import com.meow.ledger.shared.bills.logicalMonthOf
+import com.meow.ledger.shared.bills.monthPeriod
 import com.meow.ledger.shared.bills.shiftMonth
 import com.meow.ledger.shared.db.Rule
 import com.meow.ledger.shared.manage.AccountRepository
@@ -127,7 +129,8 @@ private fun MainApp(
     val bookRepository = BookRepository(AppGraph.database)
     var revision by remember { mutableIntStateOf(0) }
     var selectedBookId by rememberSaveable { mutableStateOf(bookRepository.defaultBookId()) }
-    var selectedMonth by rememberSaveable { mutableIntStateOf(now.year * 100 + now.monthNumber) }
+    val monthStartDate = remember(revision, selectedBookId) { bookRepository.monthStartDate(selectedBookId) }
+    var selectedMonth by rememberSaveable { mutableIntStateOf(logicalMonthOf(today, monthStartDate)) }
     val books = bookRepository.books().map { it.id to it.name }
     val categories = CategoryRepository(AppGraph.database).ofType(1) + CategoryRepository(AppGraph.database).ofType(2)
 
@@ -246,7 +249,7 @@ private fun MainApp(
         mineReturnTab = 4
         mineShortcut = ""
         selectedBookId = bookRepository.defaultBookId()
-        selectedMonth = now.year * 100 + now.monthNumber
+        selectedMonth = logicalMonthOf(today, monthStartDate)
         minePage = ""
         autoPage = ""
         statsPage = ""
@@ -352,7 +355,7 @@ private fun MainApp(
                     onBack = { composing = false; editing = false },
                     onSave = { bill ->
                         repository.saveWithBalance(bill)
-                        if (!editing) selectedMonth = (bill.day / 100).toInt()
+                        if (!editing) selectedMonth = logicalMonthOf(bill.day, monthStartDate)
                         revision++
                         AppGraph.permissionHost?.refreshWidgets()
                         AppGraph.permissionHost?.bookkeepingFeedback(soundEnabled, hapticsEnabled)
@@ -419,7 +422,9 @@ private fun MainApp(
                 )
             } else {
                 val displayMonth = selectedMonth
-                val view = remember(revision, selectedBookId, displayMonth) { repository.month(displayMonth, selectedBookId) }
+                val view = remember(revision, selectedBookId, displayMonth, monthStartDate) {
+                    repository.month(displayMonth, selectedBookId, monthStartDate)
+                }
                 when (tab) {
                     0 -> WelcomeHome(
                         summary = view.summary,
@@ -437,6 +442,7 @@ private fun MainApp(
                         onAuto = { tab = 3; autoPage = "" },
                         onPending = { tab = 3; autoPage = "pending" },
                         onOpenBill = { openBill = it; detailMessage = null },
+                        monthStartDate = monthStartDate,
                     )
                     1 -> BillsHome(
                         summary = view.summary,
@@ -452,9 +458,18 @@ private fun MainApp(
                     )
                     2 -> {
                         val stats = StatsRepository(AppGraph.database)
-                        val anchor = if (selectedMonth.toLong() == today / 100) today else selectedMonth * 100L + 1
-                        val span = statsCustomRange?.let { it.from to it.to } ?: periodSpan(statsPeriod, 1, anchor)
-                        val trendSpan = if (statsCustomRange == null) periodSpan(statsPeriod, 12, anchor) else span
+                        val anchor = if (selectedMonth == logicalMonthOf(today, monthStartDate)) {
+                            today
+                        } else {
+                            monthPeriod(selectedMonth, monthStartDate).from
+                        }
+                        val span = statsCustomRange?.let { it.from to it.to }
+                            ?: periodSpan(statsPeriod, 1, anchor, monthStartDate)
+                        val trendSpan = if (statsCustomRange == null) {
+                            periodSpan(statsPeriod, 12, anchor, monthStartDate)
+                        } else {
+                            span
+                        }
                         val names = categories.associate { it.id to it.title }
                         val month = selectedMonth.toLong()
                         val year = month / 100
@@ -485,7 +500,7 @@ private fun MainApp(
                                 } else {
                                     emptyList()
                                 },
-                                months = stats.monthsOfYear(year, selectedBookId),
+                                months = stats.monthsOfYear(year, selectedBookId, monthStartDate),
                                 onOpenPage = { statsPage = it },
                                 onOpenBill = { openBill = it; detailMessage = null },
                                 onType = { statsType = it },
@@ -494,7 +509,9 @@ private fun MainApp(
                         } else {
                             StatsHome(
                                 summary = stats.summary(span.first, span.second, statsType, { id -> names[id] ?: "未分类" }, selectedBookId),
-                                trend = stats.trendOfRange(trendSpan.first, trendSpan.second, statsPeriod, selectedBookId),
+                                trend = stats.trendOfRange(
+                                    trendSpan.first, trendSpan.second, statsPeriod, selectedBookId, monthStartDate,
+                                ),
                                 type = statsType,
                                 period = statsPeriod,
                                 onType = { statsType = it },
@@ -583,6 +600,7 @@ private fun MainApp(
                             if (target.kind == DeepLinkTarget.Kind.QQ_AUTH) target.url else "",
                             { revision++; AppGraph.permissionHost?.refreshWidgets() },
                             { composing = true },
+                            monthStartDate,
                         )
                     } else {
                         MineHome(
@@ -789,6 +807,7 @@ private fun MinePages(
     qqAuthRaw: String = "",
     onLedgerChanged: () -> Unit = {},
     onCompose: () -> Unit = {},
+    monthStartDate: Int = 1,
 ) {
     val database = AppGraph.database
     val month = selectedMonth
@@ -806,6 +825,7 @@ private fun MinePages(
             onSelectBook,
             onMonthDelta,
             onCompose,
+            monthStartDate,
         )
         page == "search" -> SearchPage(ExchangeRepository(database), books, onOpenBill, onBack)
         page == "batch" -> BatchPage(onBack)

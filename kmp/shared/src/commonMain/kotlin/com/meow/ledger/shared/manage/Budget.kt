@@ -1,6 +1,7 @@
 package com.meow.ledger.shared.manage
 
 import com.meow.ledger.shared.bills.TYPE_EXPENSE
+import com.meow.ledger.shared.bills.monthPeriod
 import com.meow.ledger.shared.bills.netPaid
 import com.meow.ledger.shared.bills.shiftMonth
 import com.meow.ledger.shared.db.Bill
@@ -38,6 +39,7 @@ data class BudgetView(
     val excludedBills: List<Bill>,
     /** client_id → 已退金额（分）。明细页展示净额时用它，避免与汇总的 spent 对不上。 */
     val refunds: Map<String, Long> = emptyMap(),
+    val monthStartDate: Int = 1,
 ) {
     val budgetMoney: Long get() = budget?.money ?: 0L
     val carryIn: Long get() = budget?.acf_money ?: 0L
@@ -57,11 +59,13 @@ data class BudgetView(
 class BudgetRepository(private val db: MeowDatabase) {
 
     /** yearMonth 形如 202611。已用只算支出，并扣掉退款，跳过不计入预算的账单。 */
-    fun view(yearMonth: Long, bookId: Long = DEFAULT_BOOK_ID): BudgetView {
+    /** monthStartDate = null → 按 bookId 解析（账本不存在回退 1）。 */
+    fun view(yearMonth: Long, bookId: Long = DEFAULT_BOOK_ID, monthStartDate: Int? = null): BudgetView {
+        val msd = monthStartDate ?: BookRepository(db).monthStartDate(bookId)
         val budget = db.budgetQueries.selectOne(bookId, yearMonth).executeAsOneOrNull()
         val cateBudgets = db.budgetQueries.selectByMonth(bookId, yearMonth).executeAsList()
             .associateBy { it.member_cate_id }
-        val bills = billsOfMonth(yearMonth, bookId)
+        val bills = billsOfMonth(yearMonth, bookId, msd)
         val included = bills.filter { it.not_in_budget == 0L }
         val excluded = bills.filter { it.not_in_budget != 0L }
         val spent = spentOf(included)
@@ -86,6 +90,7 @@ class BudgetRepository(private val db: MeowDatabase) {
             includedBills = included,
             excludedBills = excluded,
             refunds = refundsOf(bills),
+            monthStartDate = msd,
         )
     }
 
@@ -194,13 +199,15 @@ class BudgetRepository(private val db: MeowDatabase) {
      * 总预算联动：分类结转额之和可能大于总预算剩余，此时把 `acf_money` 抬到
      * `分类结转之和 - 本月预算`，保证有效总预算不小于分类有效预算之和。
      */
-    fun rolloverInto(sourceMonth: Long, bookId: Long = DEFAULT_BOOK_ID): Budget? {
+    /** monthStartDate = null → 按 bookId 解析。 */
+    fun rolloverInto(sourceMonth: Long, bookId: Long = DEFAULT_BOOK_ID, monthStartDate: Int? = null): Budget? {
+        val msd = monthStartDate ?: BookRepository(db).monthStartDate(bookId)
         val source = db.budgetQueries.selectOne(bookId, sourceMonth).executeAsOneOrNull() ?: return null
         val carry = source.carry_down == 1L
         if (!carry && source.is_copy != 1L) return null
         val targetMonth = shiftMonth(sourceMonth.toInt(), 1).toLong()
         if (db.budgetQueries.selectOne(bookId, targetMonth).executeAsOneOrNull() != null) return null
-        val spent = spentOf(billsOfMonth(sourceMonth, bookId).filter { it.not_in_budget == 0L })
+        val spent = spentOf(billsOfMonth(sourceMonth, bookId, msd).filter { it.not_in_budget == 0L })
         val cateRows = db.budgetQueries.selectByMonth(bookId, sourceMonth).executeAsList()
         val carries = mutableMapOf<Long, Long>()
         var cateCarryTotal = 0L
@@ -249,13 +256,14 @@ class BudgetRepository(private val db: MeowDatabase) {
      * 打开某个月预算时补跑一次结转，返回新建的下月行；不需要结转或已经结转时返回 null。
      * 幂等由 [rolloverInto] 的目标月存在性检查保证，可以每次进页面都调。
      */
-    fun ensureCarryOver(yearMonth: Long, bookId: Long = DEFAULT_BOOK_ID): Budget? =
-        rolloverInto(shiftMonth(yearMonth.toInt(), -1).toLong(), bookId)
+    fun ensureCarryOver(yearMonth: Long, bookId: Long = DEFAULT_BOOK_ID): Budget? {
+        val msd = BookRepository(db).monthStartDate(bookId)
+        return rolloverInto(shiftMonth(yearMonth.toInt(), -1).toLong(), bookId, msd)
+    }
 
-    private fun billsOfMonth(yearMonth: Long, bookId: Long): List<Bill> {
-        val from = yearMonth * 100 + 1
-        val to = yearMonth * 100 + 31
-        return db.billQueries.selectByRange(bookId, from, to).executeAsList()
+    private fun billsOfMonth(yearMonth: Long, bookId: Long, monthStartDate: Int = 1): List<Bill> {
+        val window = monthPeriod(yearMonth.toInt(), monthStartDate)
+        return db.billQueries.selectByRange(bookId, window.from, window.to).executeAsList()
             .filter { it.type == TYPE_EXPENSE }
     }
 

@@ -2,6 +2,8 @@ package com.meow.ledger.shared.stats
 
 import com.meow.ledger.shared.bills.TYPE_EXPENSE
 import com.meow.ledger.shared.bills.TYPE_INCOME
+import com.meow.ledger.shared.bills.logicalMonthOf
+import com.meow.ledger.shared.bills.monthPeriod
 import com.meow.ledger.shared.db.Bill
 import com.meow.ledger.shared.db.MeowDatabase
 import com.meow.ledger.shared.db.Refund_bill
@@ -55,21 +57,32 @@ class StatsRepository(private val db: MeowDatabase) {
     }
 
     /** 最近 count 个周期的收支对比，按时间从早到晚。 */
-    fun trend(period: TrendPeriod, count: Int = 12, bookId: Long = 0): List<PeriodTotal> {
-        val (from, to) = periodSpan(period, count)
+    fun trend(
+        period: TrendPeriod,
+        count: Int = 12,
+        bookId: Long = 0,
+        monthStartDate: Int = 1,
+    ): List<PeriodTotal> {
+        val (from, to) = periodSpan(period, count, monthStartDate = monthStartDate)
         val bills = db.billQueries.selectByRange(bookId, from, to).executeAsList()
         val refunds = db.refundQueries.selectByRange(from, to).executeAsList()
-        return trendOf(bills, refundByBill(refunds), period, count)
+        return trendOf(bills, refundByBill(refunds), period, count, monthStartDate)
     }
 
     /** 自定义起止区间内的趋势。按 period 分桶，缺数据的桶补 0。 */
-    fun trendOfRange(fromDay: Long, toDay: Long, period: TrendPeriod, bookId: Long = 0): List<PeriodTotal> {
+    fun trendOfRange(
+        fromDay: Long,
+        toDay: Long,
+        period: TrendPeriod,
+        bookId: Long = 0,
+        monthStartDate: Int = 1,
+    ): List<PeriodTotal> {
         val bills = db.billQueries.selectByRange(bookId, fromDay, toDay).executeAsList()
         val refunds = refundByBill(db.refundQueries.selectByRange(fromDay, toDay).executeAsList())
         val totals = mutableMapOf<Int, PeriodTotal>()
         for (bill in bills) {
             if (bill.status != 0L) continue
-            val key = period.keyOf(bill.day) ?: continue
+            val key = period.keyOf(bill.day, monthStartDate) ?: continue
             val current = totals[key] ?: PeriodTotal(key, 0L, 0L)
             val money = netMoney(bill, refunds)
             totals[key] = when (bill.type) {
@@ -78,8 +91,8 @@ class StatsRepository(private val db: MeowDatabase) {
                 else -> current
             }
         }
-        val first = period.keyOf(fromDay) ?: return emptyList()
-        val last = period.keyOf(toDay) ?: return emptyList()
+        val first = period.keyOf(fromDay, monthStartDate) ?: return emptyList()
+        val last = period.keyOf(toDay, monthStartDate) ?: return emptyList()
         val keys = mutableListOf<Int>()
         var key = first
         var guard = 0
@@ -109,16 +122,15 @@ class StatsRepository(private val db: MeowDatabase) {
         .sortedByDescending { it.day }
 
     /** 指定年 12 个月的收支，key 为 yyyyMM，按时间从早到晚。 */
-    fun monthsOfYear(year: Long, bookId: Long = 0): List<PeriodTotal> {
-        val from = year * 10000 + 101L
-        val to = year * 10000 + 1231L
+    fun monthsOfYear(year: Long, bookId: Long = 0, monthStartDate: Int = 1): List<PeriodTotal> {
+        val from = monthPeriod((year * 100 + 1).toInt(), monthStartDate).from
+        val to = monthPeriod((year * 100 + 12).toInt(), monthStartDate).to
         val bills = db.billQueries.selectByRange(bookId, from, to).executeAsList()
             .filter { it.status == 0L }
         val refunds = refundByBill(db.refundQueries.selectByRange(from, to).executeAsList())
         return (1..12).map { month ->
-            val m = month.toString().padStart(2, '0')
             val monthKey = year * 100 + month
-            val items = bills.filter { it.day / 100 == monthKey }
+            val items = bills.filter { monthOf(it.day, monthStartDate) == monthKey.toInt() }
             PeriodTotal(
                 key = monthKey.toInt(),
                 expense = items.filter { it.type == TYPE_EXPENSE }.sumOf { netMoney(it, refunds) },
@@ -229,12 +241,13 @@ internal fun trendOf(
     refunds: Map<String, Long>,
     period: TrendPeriod,
     count: Int,
+    monthStartDate: Int = 1,
 ): List<PeriodTotal> {
-    val (from, _) = periodSpan(period, count)
+    val (from, _) = periodSpan(period, count, monthStartDate = monthStartDate)
     val totals = mutableMapOf<Int, PeriodTotal>()
     for (bill in bills) {
         if (bill.status != 0L) continue
-        val key = period.keyOf(bill.day) ?: continue
+        val key = period.keyOf(bill.day, monthStartDate) ?: continue
         val current = totals[key] ?: PeriodTotal(key, 0L, 0L)
         val money = netMoney(bill, refunds)
         totals[key] = when (bill.type) {
@@ -243,17 +256,16 @@ internal fun trendOf(
             else -> current
         }
     }
+    val firstKey = period.keyOf(from, monthStartDate) ?: 0
     return (0 until count).map { offset ->
-        val key = period.shift(period.keyOf(from) ?: 0, offset)
+        val key = period.shift(firstKey, offset)
         totals[key] ?: PeriodTotal(key, 0L, 0L)
     }
 }
 
 /** yyyyMMdd 取月份。非法值返回 null。 */
-internal fun monthOf(day: Long): Int? {
-    val month = (day / 100).toInt()
-    return if (month in 190001..299912) month else null
-}
+internal fun monthOf(day: Long, monthStartDate: Int = 1): Int? =
+    logicalMonthOf(day, monthStartDate).takeIf { it in 190001..299912 }
 
 /** yyyyMMdd 取年份。 */
 internal fun yearOf(day: Long): Int? {
@@ -261,9 +273,9 @@ internal fun yearOf(day: Long): Int? {
     return if (year in 1900..2999) year else null
 }
 
-private fun TrendPeriod.keyOf(day: Long): Int? = when (this) {
+private fun TrendPeriod.keyOf(day: Long, monthStartDate: Int = 1): Int? = when (this) {
     TrendPeriod.WEEK -> weekOf(day)
-    TrendPeriod.MONTH -> monthOf(day)
+    TrendPeriod.MONTH -> monthOf(day, monthStartDate)
     TrendPeriod.YEAR -> yearOf(day)
 }
 
@@ -277,16 +289,22 @@ fun TrendPeriod.shift(key: Int, offset: Int): Int = when (this) {
 }
 
 /** 覆盖最近 count 个周期的日期范围。结束日取当前月末或当年底，以便查询包住本期。 */
-fun periodSpan(period: TrendPeriod, count: Int, today: Long = todayAsDay()): Pair<Long, Long> {
-    return period.covering(count, today)
+fun periodSpan(
+    period: TrendPeriod,
+    count: Int,
+    today: Long = todayAsDay(),
+    monthStartDate: Int = 1,
+): Pair<Long, Long> {
+    return period.covering(count, today, monthStartDate)
 }
 
-private fun TrendPeriod.covering(count: Int, today: Long): Pair<Long, Long> {
-    val key = keyOf(today) ?: return 0L to 0L
+private fun TrendPeriod.covering(count: Int, today: Long, monthStartDate: Int = 1): Pair<Long, Long> {
+    val key = keyOf(today, monthStartDate) ?: return 0L to 0L
     val start = shift(key, -(count - 1))
     return when (this) {
         TrendPeriod.WEEK -> addDays(start * 7L) to addDays(key * 7L + 6)
-        TrendPeriod.MONTH -> start.toLong() * 100 + 1 to key.toLong() * 100 + 31
+        TrendPeriod.MONTH -> monthPeriod(start, monthStartDate).from to
+            monthPeriod(key, monthStartDate).to
         TrendPeriod.YEAR -> start.toLong() * 10000 + 101 to key.toLong() * 10000 + 1231
     }
 }

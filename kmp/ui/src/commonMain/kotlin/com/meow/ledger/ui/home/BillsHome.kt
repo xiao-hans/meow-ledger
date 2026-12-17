@@ -264,7 +264,7 @@ private fun MonthCalendar(month: Int, groups: List<DayGroup>, today: Long, selec
     val monthNumber = month % 100
     val firstWeekday = weekday(year, monthNumber, 1)
     val days = daysInMonth(year, monthNumber)
-    val billDays = remember(groups) { groups.map { (it.day % 100).toInt() }.toSet() }
+    val billDays = remember(groups) { groups.map { it.day }.toSet() }
     Column(Modifier.padding(horizontal = 18.dp).clip(RoundedCornerShape(12.dp)).background(palette.paper).padding(12.dp)) {
         Row(Modifier.fillMaxWidth()) {
             listOf("日", "一", "二", "三", "四", "五", "六").forEach {
@@ -286,7 +286,7 @@ private fun MonthCalendar(month: Int, groups: List<DayGroup>, today: Long, selec
                             color = if (dayKey == selectedDay) palette.paper else if (dayKey == today) palette.brand else palette.ink,
                             style = AppTypography.labelMedium.copy(fontWeight = if (dayKey == today) FontWeight.Bold else FontWeight.Normal),
                         )
-                        if (day in billDays) Box(Modifier.padding(top = 2.dp).size(4.dp).clip(CircleShape).background(palette.rose))
+                        if (dayKey in billDays) Box(Modifier.padding(top = 2.dp).size(4.dp).clip(CircleShape).background(palette.rose))
                     }
                 }
             }

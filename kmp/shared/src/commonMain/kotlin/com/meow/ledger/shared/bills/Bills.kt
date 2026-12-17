@@ -45,10 +45,9 @@ data class MonthView(
 class BillsRepository(private val db: MeowDatabase, private val sync: SyncEngine? = null) {
 
     /** 取一个月的账单并汇总。yearMonth 形如 202611，bookId 为 0 时不限账本。 */
-    fun month(yearMonth: Int, bookId: Long = 0): MonthView {
-        val from = yearMonth.toLong() * 100 + 1
-        val to = yearMonth.toLong() * 100 + 31
-        val bills = db.billQueries.selectByRange(bookId, from, to).executeAsList()
+    fun month(yearMonth: Int, bookId: Long = 0, monthStartDate: Int = 1): MonthView {
+        val window = monthPeriod(yearMonth, monthStartDate)
+        val bills = db.billQueries.selectByRange(bookId, window.from, window.to).executeAsList()
         val refunded = refundsOf(bills)
         return viewOf(bills, refunded)
     }
