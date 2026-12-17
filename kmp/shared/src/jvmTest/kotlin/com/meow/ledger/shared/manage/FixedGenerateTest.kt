@@ -91,4 +91,36 @@ class FixedGenerateTest {
         // 埋点跟随 saveWithBalance 落库
         assertTrue(AccountRepository(db).events("ac_add_bill").isNotEmpty())
     }
+
+    @Test
+    fun incomeBillCreditsTheSelectedAccount() {
+        val (fixed, _, db) = repo()
+        db.assetQueries.upsert(
+            com.meow.ledger.shared.db.Assets(
+                id = 7, type_id = 1, type = 1, type_name = "bank", type_title = "储蓄卡",
+                name = "卡7", desc = "", icon = "", currency = "CNY",
+                create_date = 0, update_date = 0, credit_line = 0, repayment_date = 0,
+                statement_date = 0, is_remind = 0, is_total_assets = 1, is_next_bills = 0,
+                status = 1, balance_cents = 100000,
+            ),
+        )
+        fixed.save(desc = "工资", money = 50000, billType = 2L, fixedDay = 1, assetsId = 7L)
+        val fb = fixed.all().first()
+        db.fixedQueries.upsert(fb.copy(next_execute_date = ymdToMillis(2026, 11, 1)))
+        assertEquals(1, fixed.generateDueBills(ymdToMillis(2026, 11, 15)))
+        assertEquals(150000L, db.assetQueries.selectOne(7).executeAsOne().balance_cents)
+    }
+
+    @Test
+    fun categoryFlowsIntoTheGeneratedBill() {
+        val (fixed, bills, db) = repo()
+        fixed.save(desc = "房租", money = 150000, memberCateId = 12L, bookId = 2L, tagIds = "3,4")
+        val fb = fixed.all().first()
+        db.fixedQueries.upsert(fb.copy(next_execute_date = ymdToMillis(2026, 11, 1)))
+        fixed.generateDueBills(ymdToMillis(2026, 11, 15))
+        val bill = bills.get(0, "fixed-${fb.id}-20261101")!!
+        assertEquals(12L, bill.member_cate_id)
+        assertEquals(2L, bill.book_id)
+        assertEquals("3,4", bill.tag_ids)
+    }
 }

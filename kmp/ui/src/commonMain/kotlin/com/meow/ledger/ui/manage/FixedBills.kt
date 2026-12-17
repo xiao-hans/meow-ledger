@@ -1,29 +1,41 @@
 package com.meow.ledger.ui.manage
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.meow.ledger.shared.bills.centsToYuan
 import com.meow.ledger.shared.bills.toCents
+import com.meow.ledger.shared.manage.AssetRepository
+import com.meow.ledger.shared.manage.BookRepository
+import com.meow.ledger.shared.manage.CatalogRepository
 import com.meow.ledger.shared.manage.CYCLE_MONTH
 import com.meow.ledger.ui.AppGraph
 import com.meow.ledger.shared.manage.CYCLE_WEEK
 import com.meow.ledger.shared.manage.CYCLE_YEAR
 import com.meow.ledger.shared.manage.FixedBillRepository
+import com.meow.ledger.shared.manage.TagRepository
 import com.meow.ledger.ui.auto.ActionButton
 import com.meow.ledger.ui.auto.BackHeader
+import com.meow.ledger.ui.theme.GlassChip
 import com.meow.ledger.ui.theme.LocalPalette
 
 private val CYCLES = listOf(CYCLE_MONTH.toLong() to "每月", CYCLE_WEEK.toLong() to "每周", CYCLE_YEAR.toLong() to "每年")
@@ -75,7 +87,6 @@ private fun FixedList(repository: FixedBillRepository, onOpen: (String) -> Unit,
         }
     }
     ActionButton("新增周期账", true) { onOpen("fixed-new") }
-    if (version < 0) onNotice("")
 }
 
 @Composable
@@ -83,21 +94,82 @@ private fun FixedForm(repository: FixedBillRepository, id: String, onBack: () ->
     val palette = LocalPalette.current
     val existing = remember(id) { id.takeIf { it.isNotEmpty() }?.let(repository::one) }
     if (id.isNotEmpty() && existing == null) { Missing("周期账不存在", onBack); return }
-    var desc by remember { mutableStateOf(existing?.desc ?: "") }
-    var money by remember { mutableStateOf(existing?.let { centsToYuan(it.money) } ?: "") }
-    var billType by remember { mutableStateOf(existing?.type ?: 1L) }
-    var cycle by remember { mutableStateOf(existing?.fixed_type ?: CYCLE_MONTH.toLong()) }
-    var day by remember { mutableStateOf(existing?.fixed_day?.toString() ?: "1") }
-    var remind by remember { mutableStateOf(existing?.let { repository.remindersOf(it.id).isNotEmpty() } ?: true) }
-    var hour by remember { mutableStateOf(existing?.let { repository.remindersOf(it.id).firstOrNull()?.hour?.toString() } ?: "9") }
+    var desc by rememberSaveable { mutableStateOf(existing?.desc ?: "") }
+    var money by rememberSaveable { mutableStateOf(existing?.let { centsToYuan(it.money) } ?: "") }
+    var billType by rememberSaveable { mutableStateOf(existing?.type ?: 1L) }
+    var cycle by rememberSaveable { mutableStateOf(existing?.fixed_type ?: CYCLE_MONTH.toLong()) }
+    var day by rememberSaveable { mutableStateOf(existing?.fixed_day?.toString() ?: "1") }
+    var remind by rememberSaveable { mutableStateOf(existing?.let { repository.remindersOf(it.id).isNotEmpty() } ?: true) }
+    var hour by rememberSaveable { mutableStateOf(existing?.let { repository.remindersOf(it.id).firstOrNull()?.hour?.toString() } ?: "9") }
+    var cateId by rememberSaveable { mutableStateOf(existing?.member_cate_id ?: 0L) }
+    var assetsId by rememberSaveable { mutableStateOf(existing?.assets_id ?: 1L) }
+    var bookId by rememberSaveable { mutableStateOf(existing?.book_id ?: 1L) }
+    var tagIds by rememberSaveable { mutableStateOf(existing?.tag_ids ?: "") }
+    var notInBudget by rememberSaveable { mutableStateOf(existing?.not_in_budget == 1L) }
     var confirm by remember { mutableStateOf(false) }
+    val database = AppGraph.database
+    val categories = remember(database, billType, bookId) { CatalogRepository(database).categories(billType, bookId) }
+    val assets = remember(database) { AssetRepository(database).all() }
+    val books = remember(database) { BookRepository(database).books() }
+    val tags = remember(database, bookId) { TagRepository(database).list(bookId) }
+    val selectedTags = remember(tagIds) { tagIds.split(',').filter { it.isNotEmpty() }.toSet() }
     val dayMax = if (cycle == CYCLE_WEEK.toLong()) 7L else 28L
     BackHeader(if (existing == null) "新增周期账" else "编辑周期账", onBack)
     Field("名称", desc, { desc = it }, "例如 房租")
     Field("金额（元）", money, { money = it }, "0.00")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-        ChoiceChip("支出", billType == 1L) { billType = 1 }
-        ChoiceChip("收入", billType == 2L) { billType = 2 }
+        ChoiceChip("支出", billType == 1L) {
+            billType = 1
+            if (cateId <= 0L || cateId == 101L) cateId = categories.firstOrNull { it.id == 9L }?.id ?: cateId
+        }
+        ChoiceChip("收入", billType == 2L) {
+            billType = 2
+            if (cateId <= 0L || cateId == 9L) cateId = categories.firstOrNull { it.id == 101L }?.id ?: cateId
+        }
+    }
+    Text("分类", color = palette.textSecondary, fontSize = 12.sp)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        categories.forEach { cate ->
+            GlassChip(label = cate.title, selected = cate.id == cateId, onClick = { cateId = cate.id })
+        }
+    }
+    Text(if (billType == 2L) "转入账户" else "账户", color = palette.textSecondary, fontSize = 12.sp)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        assets.forEach { asset ->
+            GlassChip(label = asset.name, selected = asset.id == assetsId, onClick = { assetsId = asset.id })
+        }
+    }
+    if (books.size > 1) {
+        Text("账本", color = palette.textSecondary, fontSize = 12.sp)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            books.forEach { book ->
+                GlassChip(label = book.name, selected = book.id == bookId, onClick = { bookId = book.id })
+            }
+        }
+    }
+    if (tags.isNotEmpty()) {
+        Text("标签", color = palette.textSecondary, fontSize = 12.sp)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            tags.forEach { tag ->
+                val id = tag.tag_id.toString()
+                GlassChip(
+                    label = tag.name,
+                    selected = id in selectedTags,
+                    onClick = {
+                        val next = if (id in selectedTags) selectedTags - id else selectedTags + id
+                        tagIds = next.joinToString(",")
+                    },
+                )
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(
+            checked = notInBudget,
+            onCheckedChange = { notInBudget = it },
+            colors = CheckboxDefaults.colors(checkedColor = palette.brand, uncheckedColor = palette.textSecondary),
+        )
+        Text("不计入预算", color = palette.textPrimary, fontSize = 13.sp)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CYCLES.forEach { (value, label) -> ChoiceChip(label, cycle == value) { cycle = value } }
@@ -115,7 +187,10 @@ private fun FixedForm(repository: FixedBillRepository, id: String, onBack: () ->
         if (amount == null || amount <= 0) { onNotice("请填写大于 0 的金额"); return@ActionButton }
         if (dayNumber == null || dayNumber !in 1..dayMax) { onNotice("日期要在 1 到 $dayMax 之间"); return@ActionButton }
         if (remind && hourNumber !in 0..23) { onNotice("提醒时间要在 0 到 23 之间"); return@ActionButton }
-        val saved = repository.save(desc.trim(), amount, billType, cycle.toLong(), dayNumber, false, existing?.id ?: "") ?: return@ActionButton
+        val saved = repository.save(
+            desc.trim(), amount, billType, cycle.toLong(), dayNumber, notInBudget, existing?.id ?: "",
+            memberCateId = cateId, bookId = bookId, assetsId = assetsId, tagIds = tagIds.trim(),
+        ) ?: return@ActionButton
         repository.remindersOf(saved.id).forEach { repository.deleteReminder(it.id) }
         if (remind) repository.saveReminder(desc.trim(), dayNumber, hourNumber, saved.id)
         AppGraph.permissionHost?.rescheduleReminders()
@@ -130,6 +205,4 @@ private fun FixedForm(repository: FixedBillRepository, id: String, onBack: () ->
         }, "删除")
         else ActionButton("删除周期账", true) { confirm = true }
     }
-    if (dayMax < 0) Text("", color = palette.textSecondary)
 }
-

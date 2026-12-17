@@ -26,20 +26,24 @@ class FixedBillRepository(private val db: MeowDatabase) {
         fixedDay: Long = 1L,
         notInBudget: Boolean = false,
         id: String = "",
+        memberCateId: Long? = null,
+        bookId: Long? = null,
+        assetsId: Long? = null,
+        tagIds: String? = null,
     ): Fixed_bill? {
         val now = currentTimeMillis()
         val old = if (id.isEmpty()) null else one(id) ?: return null
         val row = Fixed_bill(
             id = old?.id ?: newId(),
-            member_cate_id = old?.member_cate_id ?: if (billType == 2L) 101 else 9,
+            member_cate_id = memberCateId?.takeIf { it > 0 } ?: old?.takeIf { it.type == billType }?.member_cate_id ?: if (billType == 2L) 101 else 9,
             money = money,
             type = billType,
             fixed_type = fixedType,
             fixed_day = fixedDay.coerceIn(1, 31),
-            book_id = old?.book_id ?: 1,
-            assets_id = old?.assets_id ?: 1,
+            book_id = bookId?.takeIf { it > 0 } ?: old?.book_id ?: 1,
+            assets_id = assetsId ?: old?.assets_id ?: 1,
             desc = desc.ifBlank { "周期账" },
-            tag_ids = old?.tag_ids ?: "",
+            tag_ids = tagIds ?: old?.tag_ids ?: "",
             status = 1,
             not_in_budget = if (notInBudget) 1 else 0,
             next_execute_date = old?.next_execute_date ?: now,

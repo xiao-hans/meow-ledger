@@ -50,6 +50,62 @@ class FixedBillsTest {
     }
 
     @Test
+    fun categoryBookAccountAndTagsArePersisted() {
+        val repo = repo()
+        val row = repo.save(
+            "房租", 350000, memberCateId = 12L, bookId = 2L, assetsId = 7L, tagIds = "3,4",
+        )!!
+        assertEquals(12L, row.member_cate_id)
+        assertEquals(2L, row.book_id)
+        assertEquals(7L, row.assets_id)
+        assertEquals("3,4", row.tag_ids)
+    }
+
+    @Test
+    fun omittingNewParamsKeepsOldValues() {
+        val repo = repo()
+        val created = repo.save("房租", 350000, memberCateId = 12L, bookId = 2L, assetsId = 7L, tagIds = "3,4")!!
+        val edited = repo.save("房租", 360000, id = created.id)!!
+        assertEquals(12L, edited.member_cate_id)
+        assertEquals(2L, edited.book_id)
+        assertEquals(7L, edited.assets_id)
+        assertEquals("3,4", edited.tag_ids)
+        assertEquals(0L, edited.not_in_budget)
+    }
+
+    @Test
+    fun switchingBillTypeMovesTheDefaultCategory() {
+        val repo = repo()
+        val expense = repo.save("房租", 350000)!!
+        assertEquals(9L, expense.member_cate_id)
+        val income = repo.save("房租", 350000, billType = 2L, id = expense.id)!!
+        assertEquals(101L, income.member_cate_id)
+    }
+
+    @Test
+    fun explicitCategorySurvivesBillTypeSwitch() {
+        val repo = repo()
+        val created = repo.save("房租", 350000, memberCateId = 12L)!!
+        val income = repo.save("房租", 350000, billType = 2L, memberCateId = 12L, id = created.id)!!
+        assertEquals(12L, income.member_cate_id)
+    }
+
+    @Test
+    fun blankTagsClearThem() {
+        val repo = repo()
+        val created = repo.save("房租", 350000, tagIds = "3,4")!!
+        assertEquals("3,4", created.tag_ids)
+        assertEquals("", repo.save("房租", 350000, tagIds = "", id = created.id)!!.tag_ids)
+    }
+
+    @Test
+    fun zeroAssetsIdMeansNoAccount() {
+        val repo = repo()
+        val row = repo.save("房租", 350000, assetsId = 0L)!!
+        assertEquals(0L, row.assets_id)
+    }
+
+    @Test
     fun reminderRejectsBlankAndFiltersByBill() {
         val repo = repo()
         assertNull(repo.saveReminder("  "))
