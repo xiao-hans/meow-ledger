@@ -93,7 +93,10 @@ fun BillDetail(
     var editRefundId by rememberSaveable { mutableStateOf<String?>(null) }
     var refundDay by rememberSaveable { mutableStateOf("") }
     var refundDesc by rememberSaveable { mutableStateOf("") }
-    var refundAssetId by rememberSaveable { mutableStateOf(0L) }
+    val defaultRefundAssetId = bill.from_assets_id.takeIf { it > 0L } ?: bill.to_assets_id
+    var refundAssetId by rememberSaveable {
+        mutableStateOf(defaultRefundAssetId)
+    }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var revokeId by rememberSaveable { mutableStateOf<String?>(null) }
     val refundDayText = refundDay.ifBlank { bill.day.toString() }
@@ -311,7 +314,7 @@ fun BillDetail(
                             amount = ""
                             refundDay = ""
                             refundDesc = ""
-                            refundAssetId = 0L
+                            refundAssetId = defaultRefundAssetId
                         }
                     }
                 }
@@ -332,7 +335,7 @@ fun BillDetail(
                         editRefundId = null
                         refundDay = ""
                         refundDesc = ""
-                        refundAssetId = 0L
+                        refundAssetId = defaultRefundAssetId
                     }
                 }
             }

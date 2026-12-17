@@ -566,6 +566,8 @@ private fun MainApp(
                             { openBill = it },
                             paymentNotice,
                             if (target.kind == DeepLinkTarget.Kind.QQ_AUTH) target.url else "",
+                            { revision++; AppGraph.permissionHost?.refreshWidgets() },
+                            { composing = true },
                         )
                     } else {
                         MineHome(
@@ -760,6 +762,8 @@ private fun MinePages(
     onOpenBill: (String) -> Unit,
     paymentNotice: String = "",
     qqAuthRaw: String = "",
+    onLedgerChanged: () -> Unit = {},
+    onCompose: () -> Unit = {},
 ) {
     val database = AppGraph.database
     val month = com.meow.ledger.shared.stats.periodSpan(com.meow.ledger.shared.stats.TrendPeriod.MONTH, 1).second / 100
@@ -770,7 +774,7 @@ private fun MinePages(
         page == "batch" -> BatchPage(onBack)
         page == "export" || page == "import" || page.startsWith("import:") -> ExchangePage(ExchangeRepository(database), AccountRepository(database, AppGraph.sync), page, onOpen, onBack)
         page.startsWith("book") -> BooksPage(BookRepository(database), page, onOpen, onBack)
-        page.startsWith("asset") -> AssetsPage(AssetRepository(database), page, onOpen, onBack)
+        page.startsWith("asset") -> AssetsPage(AssetRepository(database), page, onOpen, onBack, onLedgerChanged, onCompose)
         page.startsWith("categor") || page.startsWith("tag") -> CatalogPage(
             CatalogRepository(database),
             page,
