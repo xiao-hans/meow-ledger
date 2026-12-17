@@ -51,7 +51,7 @@ fun PlansPage(
         page == "wishes" -> WishList(repo, onBack)
         page == "save-plan-new" -> SavePlanEdit(repo, "", onBack)
         page.startsWith("save-plan-edit:") -> SavePlanEdit(repo, planId, onBack)
-        page.startsWith("save-plan:") -> SavePlanDetail(repo, planId, onOpen, onBack)
+        page.startsWith("save-plan:") -> SavePlanDetail(repo, planId, onOpen, onBack, onLedgerChanged)
     }
 }
 

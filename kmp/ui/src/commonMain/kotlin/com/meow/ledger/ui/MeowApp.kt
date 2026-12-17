@@ -862,7 +862,7 @@ private fun MinePages(
         )
         page.startsWith("fixed") -> FixedBillsPage(FixedBillRepository(database), page, onOpen, onBack)
         page.startsWith("installment") || page.startsWith("save-plan") || page == "wishes" ->
-            PlansPage(PlanRepository(database, AppGraph.sync), page, onOpen, onBack)
+            PlansPage(PlanRepository(database, AppGraph.sync), page, onOpen, onBack, onLedgerChanged)
         page.startsWith("widget") -> WidgetsPage(
             WidgetRepository(database),
             month,
