@@ -1,10 +1,22 @@
 package com.meow.ledger.shared.manage
 
+import com.meow.ledger.shared.auto.billDayOf
+import com.meow.ledger.shared.bills.BillsRepository
+import com.meow.ledger.shared.bills.TYPE_TRANSFER
+import com.meow.ledger.shared.bills.applyAssetDeltas
+import com.meow.ledger.shared.bills.centsToYuan
+import com.meow.ledger.shared.db.Bill
 import com.meow.ledger.shared.db.Installment_item
 import com.meow.ledger.shared.db.Installment_plan
 import com.meow.ledger.shared.db.MeowDatabase
 import com.meow.ledger.shared.db.Save_plan
 import com.meow.ledger.shared.db.Save_plan_item
+import com.meow.ledger.shared.network.SyncEngine
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlin.random.Random
 
 /** 分期未结清 / 已还清。 */
@@ -32,8 +44,59 @@ val PLAN_TYPES = listOf(
 /** 存钱封面，对应 React 的 plan_cover 表。 */
 val PLAN_ICONS = listOf("wallet", "star", "heart", "coin", "book", "note")
 
-/** 分期与存钱计划。本地没有网络，行为对齐 React 版的 mock。 */
-class PlanRepository(private val db: MeowDatabase) {
+/**
+ * 本金余数固定并入第 1 期（样本口径），返回 (首期, 其余每期)。
+ * 金额或期数非法时没有可分摊的本金，返回 (0, 0)。
+ */
+internal fun principalSplit(money: Long, periods: Int): Pair<Long, Long> {
+    if (money <= 0 || periods <= 0) return 0L to 0L
+    val base = money / periods
+    val remainder = money - base * periods
+    return (base + remainder) to base
+}
+
+/**
+ * 利息分摊：对齐样本 `CreateInstallmentPlanActivity.b1(...)` 的 6 种余数处理：
+ * - way 0/1：按分截断，余数首期；way 2：按分截断，余数末期；
+ * - way 3/4：按分四舍五入，余数首期/末期；
+ * - way 5/6：先按元向下取整，余数首期/末期；way 0/1/2 与 5/6 不是同一口径。
+ * `interestType` 1/2 是全首期/全末期并忽略 way。返回值合计恒等于 interest。
+ * 有意偏离：样本四舍五入在利息极小时会算出负的一期，这里回退到按分截断以避免负利息。
+ */
+internal fun interestSplit(
+    interest: Long,
+    periods: Int,
+    interestType: Long,
+    remainderProcessType: Long,
+): LongArray {
+    if (periods <= 0) return longArrayOf()
+    val result = LongArray(periods)
+    if (interest <= 0) return result
+    when (interestType.coerceIn(0L, 2L)) {
+        1L -> result[0] = interest
+        2L -> result[periods - 1] = interest
+        else -> {
+            val way = remainderProcessType.coerceIn(0L, 6L)
+            val base = when (way) {
+                3L, 4L -> {
+                    val rounded = ((interest.toDouble() / periods) + 0.5).toLong()
+                    // 样本允许落点那期小于其余期（101 分 3 期 → 33/34/34）；
+                    // 只有落点那期会被算成负数时才回退到截断。
+                    if (rounded * (periods - 1) > interest) interest / periods else rounded
+                }
+                5L, 6L -> ((interest.toDouble() / 100.0 / periods).let { kotlin.math.floor(it) } * 100.0).toLong()
+                else -> interest / periods
+            }
+            val lastIndex = if (way == 2L || way == 4L || way == 6L) periods - 1 else 0
+            for (index in result.indices) result[index] = base
+            result[lastIndex] += interest - base * periods
+        }
+    }
+    return result
+}
+
+/** 分期与存钱计划。本地写入先落库，再按可选 `sync` 入队；云端不可达不阻塞记账。 */
+class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine? = null) {
 
     fun installments(): List<Installment_plan> = db.planQueries.selectAll().executeAsList()
 
@@ -88,53 +151,28 @@ class PlanRepository(private val db: MeowDatabase) {
             create_time = now,
             update_time = now,
         )
-        db.planQueries.upsert(row)
-        val perPeriod = money / periods
-        val remainder = money - perPeriod * periods
-        val extra = when (remainderWay) {
-            1L, 3L, 5L -> 0
-            2L, 4L, 6L -> periods - 1
-            else -> -1
-        }
-        if (interestWay == 1L) {
-            var left = interest
-            repeat(periods) { index ->
-                val share = if (index == 0) left else 0
-                left -= share
-                db.planQueries.upsertInstallmentItem(
-                    Installment_item(
-                        id = "${row.id}_${index + 1}",
-                        plan_id = row.id,
-                        num = (index + 1).toLong(),
-                        money = perPeriod + if (index == extra) remainder else 0,
-                        interest = share,
-                        status = 0,
-                        execute_date = 0,
-                    ),
-                )
-            }
-            return row
-        }
-        val interestIndex = if (interestWay == 2L) periods - 1 else -1
-        val baseInterest = if (interestWay == 0L) interest / periods else 0
-        val interestRemainder = if (interestWay == 0L) interest - baseInterest * periods else 0
-        repeat(periods) { index ->
-            db.planQueries.upsertInstallmentItem(
+        var items: List<Installment_item> = emptyList()
+        db.transaction {
+            db.planQueries.upsert(row)
+            val (firstPrincipal, basePrincipal) = principalSplit(money, periods)
+            val interests = interestSplit(interest, periods, interestWay, remainderWay)
+            items = List(periods) { index ->
                 Installment_item(
                     id = "${row.id}_${index + 1}",
                     plan_id = row.id,
                     num = (index + 1).toLong(),
-                    money = perPeriod + if (index == extra) remainder else 0,
-                    interest = if (index == interestIndex) interest else baseInterest + if (index == periods - 1) interestRemainder else 0,
+                    money = if (index == 0) firstPrincipal else basePrincipal,
+                    interest = interests[index],
                     status = 0,
                     execute_date = 0,
-                ),
-            )
+                ).also { db.planQueries.upsertInstallmentItem(it) }
+            }
         }
+        enqueueCreateInstallment(row, items)
         return row
     }
 
-    /** 还清：状态改为已结清，剩余金额与利息归零。 */
+    /** 还清：状态改为已结清，剩余金额与利息归零，所有期数标成已还。 */
     fun payOff(id: String): Installment_plan? {
         val old = installment(id) ?: return null
         val row = old.copy(
@@ -144,7 +182,22 @@ class PlanRepository(private val db: MeowDatabase) {
             executed_count = old.total_count,
             update_time = currentTimeMillis(),
         )
-        db.planQueries.upsert(row)
+        db.transaction {
+            db.planQueries.upsert(row)
+            installmentItems(id).forEach { item ->
+                if (item.status != 1L) db.planQueries.upsertInstallmentItem(item.copy(status = 1L))
+            }
+        }
+        enqueueWrite(
+            path = "ConsumptionInstallment/PayOff",
+            payload = buildJsonObject {
+                put("planId", JsonPrimitive(id))
+                put("formFundAccountId", JsonPrimitive(old.deduction_asset_id.toString()))
+                put("remainingInterest", JsonPrimitive(centsToYuan(old.remaining_interest)))
+                put("desc", JsonPrimitive(""))
+            },
+            clientId = "settle-$id",
+        )
         // 借据联动结清：扣款资产是借款类账户时，写一笔结清账单让余额归零并留下流水。
         if (old.deduction_asset_id > 0L) {
             db.assetQueries.selectOne(old.deduction_asset_id).executeAsOneOrNull()?.let { asset ->
@@ -155,7 +208,7 @@ class PlanRepository(private val db: MeowDatabase) {
                     } else {
                         clearingBill(old.id, money, 15L, from = 0L, to = asset.id, desc = "结清：${asset.name}")
                     }
-                    com.meow.ledger.shared.bills.BillsRepository(db).saveWithBalance(bill)
+                    BillsRepository(db, sync).saveWithBalance(bill)
                 }
             }
         }
@@ -208,12 +261,26 @@ class PlanRepository(private val db: MeowDatabase) {
 
     /** 删除分期计划与其每一期。已入账的账单保留。 */
     fun deleteInstallment(id: String) {
-        db.planQueries.deleteInstallmentItems(id)
-        db.planQueries.deletePlan(id)
+        db.transaction {
+            db.planQueries.deleteInstallmentItems(id)
+            db.planQueries.deletePlan(id)
+        }
+        enqueueWrite(
+            path = "ConsumptionInstallment/Delete",
+            payload = buildJsonObject {
+                put("planId", JsonPrimitive(id))
+                put("isSaveBill", JsonPrimitive(boolText(true)))
+            },
+            clientId = "installment-$id",
+        )
     }
 
-    /** 存钱计划（进行中 + 已归档）。愿望清单不算存钱计划。 */
+    /** 存钱计划（进行中），不含愿望清单与已归档。 */
     fun savePlans(): List<Save_plan> = db.planQueries.selectSavePlans().executeAsList().filter { it.type_id != WISH_TYPE }
+
+    /** 已归档的存钱计划，使用独立查询，避免改变 `selectSavePlans` 的四个既有依赖点。 */
+    fun archivedSavePlans(): List<Save_plan> =
+        db.planQueries.selectArchivedSavePlans().executeAsList().filter { it.type_id != WISH_TYPE }
 
     fun savePlan(id: String): Save_plan? = db.planQueries.selectSavePlan(id).executeAsOneOrNull()
 
@@ -244,6 +311,7 @@ class PlanRepository(private val db: MeowDatabase) {
             update_time = now,
         )
         db.planQueries.upsertSavePlan(row)
+        if (old == null) enqueueCreateSavePlan(row) else enqueueUpdateSavePlan(row)
         return row
     }
 
@@ -264,12 +332,21 @@ class PlanRepository(private val db: MeowDatabase) {
     }
 
     fun deleteSavePlan(id: String) {
-        db.planQueries.deleteSaveItemsOf(id)
-        db.planQueries.deleteSavePlan(id)
+        db.transaction {
+            db.planQueries.deleteSaveItemsOf(id)
+            db.planQueries.deleteSavePlan(id)
+        }
     }
 
-    /** 记一笔存入，并把金额累加到计划的已存金额。 */
-    fun addSaveItem(planId: String, money: Long, remark: String = ""): Save_plan_item? {
+    /** 记一笔存入。传入两张不同账户时同步生成一笔转账账单；否则保持纯计划记录。 */
+    fun addSaveItem(
+        planId: String,
+        cents: Long,
+        remark: String = "",
+        fromAssetId: Long = 0L,
+        toAssetId: Long = 0L,
+        day: Long = 0L,
+    ): Save_plan_item? {
         val plan = savePlan(planId) ?: return null
         val now = currentTimeMillis()
         val next = (saveItems(planId).maxOfOrNull { it.num } ?: 0L) + 1
@@ -277,16 +354,124 @@ class PlanRepository(private val db: MeowDatabase) {
             id = newId("si"),
             plan_id = planId,
             num = next,
-            money = money,
+            money = cents,
             status = 1,
             remark = remark,
             create_time = now,
             update_time = now,
         )
-        db.planQueries.upsertSaveItem(item)
-        db.planQueries.upsertSavePlan(plan.copy(saved_money = plan.saved_money + money, update_time = now))
+        db.transaction {
+            db.planQueries.upsertSaveItem(item)
+            db.planQueries.upsertSavePlan(plan.copy(saved_money = plan.saved_money + cents, update_time = now))
+        }
+        val clientId = "save-item-${item.id}"
+        if (cents > 0 && fromAssetId > 0 && toAssetId > 0 && fromAssetId != toAssetId) {
+            val bill = saveItemBill(plan.name, clientId, cents, remark, fromAssetId, toAssetId, day, now)
+            BillsRepository(db, sync).saveWithBalance(bill)
+        }
+        enqueueCreateSavePlanItem(item)
         return item
     }
+
+    /** 取消存入：删除记录、扣回已存金额，并回滚对应的转账账单。 */
+    fun cancelSaveItem(planId: String, itemId: String): Boolean {
+        val plan = savePlan(planId) ?: return false
+        val item = saveItems(planId).firstOrNull { it.id == itemId } ?: return false
+        val saved = (plan.saved_money - item.money).coerceAtLeast(0L)
+        val clientId = "save-item-$itemId"
+        val bill = db.billQueries.selectOne(LOCAL_MEMBER_ID, clientId).executeAsOneOrNull()
+        db.transaction {
+            db.planQueries.deleteSaveItem(itemId)
+            db.planQueries.upsertSavePlan(plan.copy(saved_money = saved, update_time = currentTimeMillis()))
+            if (bill != null) {
+                db.billQueries.deleteOne(LOCAL_MEMBER_ID, clientId)
+                applyAssetDeltas(db, bill, sign = -1L)
+            }
+        }
+        if (bill != null) {
+            val engine = sync ?: return true
+            val payload = buildJsonObject {
+                putJsonArray("items") {
+                    add(buildJsonObject {
+                        put("memberId", JsonPrimitive(LOCAL_MEMBER_ID.toString()))
+                        put("clientId", JsonPrimitive(clientId))
+                    })
+                }
+            }
+            engine.enqueue("Bills/Delete", "POST", payload, clientId)
+        }
+        enqueueWrite(
+            path = "SavePlan/UpdateSavePlanItemStatus",
+            payload = buildJsonObject {
+                put("id", JsonPrimitive(itemId))
+                put("planId", JsonPrimitive(planId))
+                put("status", JsonPrimitive("0"))
+            },
+            clientId = "save-item-$itemId",
+        )
+        return true
+    }
+
+    /** 改存入备注：只更新记录文本。 */
+    fun updateSaveItemRemark(planId: String, itemId: String, remark: String): Boolean {
+        val item = saveItems(planId).firstOrNull { it.id == itemId } ?: return false
+        val updated = item.copy(remark = remark, update_time = currentTimeMillis())
+        db.planQueries.upsertSaveItem(updated)
+        enqueueWrite(
+            path = "SavePlan/UpdateSavePlanItem",
+            payload = buildJsonObject {
+                put("id", JsonPrimitive(itemId))
+                put("planId", JsonPrimitive(planId))
+                put("num", JsonPrimitive(item.num.toString()))
+                put("saveMoney", JsonPrimitive(centsToYuan(item.money)))
+                put("desc", JsonPrimitive(remark))
+            },
+            clientId = "save-item-$itemId",
+        )
+        return true
+    }
+
+    private fun saveItemBill(
+        planName: String,
+        clientId: String,
+        cents: Long,
+        remark: String,
+        fromAssetId: Long,
+        toAssetId: Long,
+        day: Long,
+        now: Long,
+    ): Bill = Bill(
+        member_id = LOCAL_MEMBER_ID,
+        client_id = clientId,
+        money = cents,
+        refund_money = 0,
+        type = TYPE_TRANSFER,
+        exchange = 0,
+        book_id = DEFAULT_BOOK_ID,
+        member_cate_id = 0,
+        currency = "CNY",
+        day = if (day > 0) day else com.meow.ledger.shared.stats.todayAsDay(),
+        desc = if (remark.isBlank()) "存入：$planName" else "存入：$planName（$remark）",
+        not_in_budget = 1,
+        images = "",
+        update_date = now,
+        create_date = now,
+        status = 0,
+        to_assets_id = toAssetId,
+        from_assets_id = fromAssetId,
+        interest = 0,
+        interest_reckon_type = 0,
+        tag_ids = "",
+        source = 0,
+        import_id = 0,
+        repayment_day = 0,
+        local_create_time = now,
+        local_update_time = now,
+        installment_plan_id = "",
+        installment_num = 0,
+        installment_money = 0,
+        installment_interest = 0,
+    )
 
     /** 愿望清单：许愿-攒钱-达成。 */
     fun wishes(): List<Save_plan> = db.planQueries.selectSavePlans().executeAsList().filter { it.type_id == WISH_TYPE }
@@ -301,7 +486,119 @@ class PlanRepository(private val db: MeowDatabase) {
         val old = savePlan(id) ?: return null
         val row = old.copy(status = SAVE_PLAN_DONE, update_time = currentTimeMillis())
         db.planQueries.upsertSavePlan(row)
+        enqueueWrite(
+            path = "SavePlan/UpdateSavePlanStatus",
+            payload = buildJsonObject {
+                put("id", JsonPrimitive(id))
+                put("status", JsonPrimitive("2"))
+            },
+            clientId = "save-plan-$id",
+        )
         return row
+    }
+
+    private fun enqueueWrite(path: String, payload: JsonObject, clientId: String) {
+        val engine = sync ?: return
+        engine.enqueue(path = path, method = "POST", payload = payload, clientId = clientId)
+    }
+
+    private fun enqueueCreateSavePlan(row: Save_plan) {
+        enqueueWrite(
+            path = "SavePlan/CreateSavePlan",
+            payload = buildJsonObject {
+                put("memberId", JsonPrimitive(LOCAL_MEMBER_ID.toString()))
+                put("name", JsonPrimitive(row.name))
+                put("planType", JsonPrimitive(row.type_id.toString()))
+                put("planMoney", JsonPrimitive(centsToYuan(row.target_money)))
+                put("cycleMoney", JsonPrimitive("0"))
+                put("planCycle", JsonPrimitive("0"))
+                put("icon", JsonPrimitive(row.icon))
+                put("currency", JsonPrimitive("CNY"))
+                put("startDate", JsonPrimitive(isoDateTime(row.create_time)))
+                put("endDate", JsonPrimitive(""))
+            },
+            clientId = "save-plan-${row.id}",
+        )
+    }
+
+    private fun enqueueUpdateSavePlan(row: Save_plan) {
+        enqueueWrite(
+            path = "SavePlan/UpdateSavePlan",
+            payload = buildJsonObject {
+                put("id", JsonPrimitive(row.id))
+                put("name", JsonPrimitive(row.name))
+                put("planType", JsonPrimitive(row.type_id.toString()))
+                put("planMoney", JsonPrimitive(centsToYuan(row.target_money)))
+                put("icon", JsonPrimitive(row.icon))
+                put("status", JsonPrimitive(row.status.toString()))
+                put("desc", JsonPrimitive(row.desc))
+            },
+            clientId = "save-plan-${row.id}",
+        )
+    }
+
+    private fun enqueueCreateSavePlanItem(item: Save_plan_item) {
+        enqueueWrite(
+            path = "SavePlan/CreateSavePlanItem",
+            payload = buildJsonObject {
+                put("memberId", JsonPrimitive(LOCAL_MEMBER_ID.toString()))
+                put("planId", JsonPrimitive(item.plan_id))
+                put("num", JsonPrimitive(item.num.toString()))
+                put("saveMoney", JsonPrimitive(centsToYuan(item.money)))
+                put("desc", JsonPrimitive(item.remark))
+                put("type", JsonPrimitive("1"))
+                put("saveDate", JsonPrimitive(isoDateTime(item.create_time)))
+                put("clientId", JsonPrimitive("save-item-${item.id}"))
+            },
+            clientId = "save-item-${item.id}",
+        )
+    }
+
+    private fun enqueueCreateInstallment(row: Installment_plan, items: List<Installment_item>) {
+        enqueueWrite(
+            path = "ConsumptionInstallment/Create",
+            payload = buildJsonObject {
+                put("billBookId", JsonPrimitive(row.book_id.toString()))
+                put("currency", JsonPrimitive("CNY"))
+                put("deductionAccountId", JsonPrimitive(row.deduction_asset_id.toString()))
+                put("desc", JsonPrimitive(row.desc))
+                put("executedCount", JsonPrimitive("0"))
+                put("images", JsonPrimitive(row.images))
+                put("interest", JsonPrimitive(centsToYuan(row.interest)))
+                put("interestType", JsonPrimitive(row.interest_type.toString()))
+                put("isGenerateExecutedBill", JsonPrimitive(boolText(false)))
+                putJsonArray("items") {
+                    items.forEach { item ->
+                        add(buildJsonObject {
+                            put("num", JsonPrimitive(item.num.toString()))
+                            put("money", JsonPrimitive(centsToYuan(item.money)))
+                            put("interest", JsonPrimitive(centsToYuan(item.interest)))
+                            put("isExecuted", JsonPrimitive(boolText(false)))
+                            put("executedDate", JsonPrimitive(""))
+                        })
+                    }
+                }
+                put("memberCateId", JsonPrimitive(row.member_cate_id.toString()))
+                put("money", JsonPrimitive(centsToYuan(row.money)))
+                put("name", JsonPrimitive(row.name))
+                put("notInBudget", JsonPrimitive(boolText(row.not_in_budget == 1L)))
+                put("remainderProcessType", JsonPrimitive(row.remainder_process_type.toString()))
+                put("startDate", JsonPrimitive(isoDateTime(row.start_date)))
+                put("tagIds", JsonPrimitive(row.tag_ids))
+                put("totalCount", JsonPrimitive(row.total_count.toString()))
+            },
+            clientId = "installment-${row.id}",
+        )
+    }
+
+    private fun boolText(value: Boolean): String = if (value) "true" else "false"
+
+    private fun isoDateTime(millis: Long): String {
+        val day = billDayOf(millis)
+        val seconds = ((millis / 1000) % 86_400).let { if (it < 0) it + 86_400 else it }
+        fun two(value: Long): String = value.toString().padStart(2, '0')
+        return "${day / 10_000}-${two(day / 100 % 100)}-${two(day % 100)} " +
+            "${two(seconds / 3600)}:${two(seconds / 60 % 60)}:${two(seconds % 60)}"
     }
 
     private fun newId(prefix: String): String = "$prefix${currentTimeMillis()}${Random.nextInt(1000, 9999)}"

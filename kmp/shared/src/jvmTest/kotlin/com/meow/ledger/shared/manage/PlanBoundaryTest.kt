@@ -115,11 +115,11 @@ class PlanBoundaryTest {
     @Test
     fun installmentSplitsEvenlyAndInterestFollows() {
         val repo = repo()
-        // 100 分 / 3 期整除，每期 33 分，余数留在总额（不改单期金额）。
+        // 100 分 / 3 期不整除，余数 1 分并入第 1 期。
         val plan = repo.createInstallment("手机", 100, count = 3, interest = 30)
         val items = repo.installmentItems(plan.id).sortedBy { it.num }
         assertEquals(listOf(1L, 2L, 3L), items.map { it.num })
-        assertTrue(items.all { it.money == 33L })
+        assertEquals(listOf(34L, 33L, 33L), items.map { it.money })
         assertTrue(items.all { it.interest == 10L })
         assertEquals(100L, plan.remaining_money)
         assertEquals(30L, plan.remaining_interest)
@@ -135,6 +135,7 @@ class PlanBoundaryTest {
         assertEquals(0L, done.remaining_interest)
         assertEquals(6L, done.executed_count)
         assertNull(repo.payOff("missing"))
+        assertTrue(repo.installmentItems(plan.id).all { it.status == 1L })
     }
 
     @Test
@@ -148,37 +149,44 @@ class PlanBoundaryTest {
     }
 
     @Test
-    fun legacySplitKeepsRemainderOutOfItems() {
+    fun principalRemainderAlwaysGoesToFirstPeriod() {
         val repo = repo()
         val plan = repo.createInstallment("手机", 100, count = 3)
-        assertEquals(listOf(33L, 33L, 33L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.money })
+        assertEquals(listOf(34L, 33L, 33L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.money })
         assertEquals(100L, plan.remaining_money)
     }
 
     @Test
     fun remainderGoesToTheFirstPeriod() {
         val repo = repo()
-        val plan = repo.createInstallment("手机", 100, count = 3, remainderProcessType = 1)
-        assertEquals(listOf(34L, 33L, 33L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.money })
-        assertEquals(100L, plan.remaining_money)
+        val first = repo.createInstallment("手机", 100, count = 3, remainderProcessType = 1)
+        val base = repo.createInstallment("手机", 100, count = 3, remainderProcessType = 0)
+        assertEquals(listOf(34L, 33L, 33L), repo.installmentItems(first.id).sortedBy { it.num }.map { it.money })
+        assertEquals(100L, first.remaining_money)
+        assertEquals(
+            repo.installmentItems(base.id).sortedBy { it.num }.map { it.money },
+            repo.installmentItems(first.id).sortedBy { it.num }.map { it.money },
+        )
     }
 
     @Test
     fun remainderGoesToTheLastPeriod() {
         val repo = repo()
-        val plan = repo.createInstallment("手机", 100, count = 3, remainderProcessType = 2)
-        assertEquals(listOf(33L, 33L, 34L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.money })
+        val plan = repo.createInstallment("手机", 100, count = 3, interest = 31, remainderProcessType = 2)
+        assertEquals(listOf(34L, 33L, 33L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.money })
+        assertEquals(listOf(10L, 10L, 11L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.interest })
     }
 
     @Test
-    fun roundedWaysMatchTheirFirstLastPair() {
+    fun principalSplitIgnoresRemainderMode() {
         val repo = repo()
-        val first = repo.createInstallment("首期", 100, count = 3, remainderProcessType = 1)
-        val last = repo.createInstallment("末期", 100, count = 3, remainderProcessType = 5)
-        assertEquals(
-            repo.installmentItems(first.id).sortedBy { it.num }.map { it.money },
-            repo.installmentItems(last.id).sortedBy { it.num }.map { it.money },
-        )
+        (0L..6L).forEach { way ->
+            val plan = repo.createInstallment("方式$way", 100, count = 3, remainderProcessType = way)
+            assertEquals(
+                listOf(34L, 33L, 33L),
+                repo.installmentItems(plan.id).sortedBy { it.num }.map { it.money },
+            )
+        }
     }
 
     @Test

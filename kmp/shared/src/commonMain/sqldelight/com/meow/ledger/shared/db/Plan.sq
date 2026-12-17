@@ -60,6 +60,9 @@ CREATE TABLE save_plan (
 selectSavePlans:
 SELECT * FROM save_plan WHERE archived = 0 ORDER BY create_time DESC;
 
+selectArchivedSavePlans:
+SELECT * FROM save_plan WHERE archived = 1 ORDER BY create_time DESC;
+
 selectSavePlan:
 SELECT * FROM save_plan WHERE id = :id;
 
