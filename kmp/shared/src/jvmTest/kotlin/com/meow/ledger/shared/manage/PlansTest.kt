@@ -89,4 +89,28 @@ class PlansTest {
         repo.payOff(plan2.id)
         assertEquals(70000L, db.assetQueries.selectOne(2).executeAsOneOrNull()!!.balance_cents)
     }
+
+    @Test
+    fun payOffWritesClearingBillInsteadOfZeroing() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        MeowDatabase.Schema.create(driver)
+        val db = MeowDatabase(driver)
+        val repo = PlanRepository(db)
+        val iou = com.meow.ledger.shared.db.Assets(
+            id = 6, type_id = IOU_TYPE, type = ASSET_CLASS_LOAN, type_name = "iou", type_title = "借条",
+            name = "借条", desc = "", icon = "", currency = "CNY",
+            create_date = 0, update_date = 0, credit_line = 0, repayment_date = 0,
+            statement_date = 0, is_remind = 0, is_total_assets = 1, is_next_bills = 0,
+            status = 1, balance_cents = 50000,
+        )
+        db.assetQueries.upsert(iou)
+        val plan = repo.createInstallment("手机分期", 50000, count = 3, deductionAssetId = 6)
+        val before = db.billQueries.selectAll().executeAsList().size
+        repo.payOff(plan.id)
+        val bills = db.billQueries.selectAll().executeAsList()
+        assertEquals(before + 1, bills.size)
+        val clearing = bills.first { it.client_id.startsWith("payoff-") }
+        assertTrue(clearing.type == 14L || clearing.type == 15L)
+        assertEquals(0L, db.assetQueries.selectOne(6).executeAsOne().balance_cents)
+    }
 }

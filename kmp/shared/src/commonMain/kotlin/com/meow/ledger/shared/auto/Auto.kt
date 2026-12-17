@@ -2,6 +2,7 @@ package com.meow.ledger.shared.auto
 
 import com.meow.ledger.shared.bills.TYPE_EXPENSE
 import com.meow.ledger.shared.bills.TYPE_INCOME
+import com.meow.ledger.shared.bills.BillsRepository
 import com.meow.ledger.shared.bills.toCents
 import com.meow.ledger.shared.db.Auto_event
 import com.meow.ledger.shared.db.Bill
@@ -187,6 +188,8 @@ data class PendingEdit(
     val money: Long,
     val desc: String,
     val memberCateId: Long,
+    /** null 表示沿用识别结果里的 `event.assets_id`。 */
+    val assetsId: Long? = null,
 )
 
 /**
@@ -335,6 +338,9 @@ class AutoRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         val money = edit?.money ?: event.money
         val desc = (edit?.desc ?: event.desc).ifBlank { event.merchant }
         val cateId = edit?.memberCateId ?: event.member_cate_id
+        val assetsId = edit?.assetsId ?: event.assets_id
+        val fromId = if (event.type == TYPE_INCOME) 0L else assetsId
+        val toId = if (event.type == TYPE_INCOME) assetsId else 0L
         val day = dayOf(event.occurred_at)
         val imagePaths = imagesOf(event.id).map { it.path }.filter { it.isNotBlank() }
         val bill = Bill(
@@ -354,8 +360,8 @@ class AutoRepository(private val db: MeowDatabase, private val sync: SyncEngine?
             update_date = event.occurred_at,
             create_date = event.occurred_at,
             status = 0,
-            to_assets_id = 0,
-            from_assets_id = event.assets_id,
+            to_assets_id = toId,
+            from_assets_id = fromId,
             interest = 0,
             interest_reckon_type = 0,
             tag_ids = event.tag_ids,
@@ -369,7 +375,8 @@ class AutoRepository(private val db: MeowDatabase, private val sync: SyncEngine?
             installment_money = 0,
             installment_interest = 0,
         )
-        db.billQueries.upsert(bill)
+        // 走统一余额入口；track = false 是因为下一行已有 ac_auto_confirm。
+        BillsRepository(db, sync).saveWithBalance(bill, track = false)
         db.autoQueries.upsert(event.copy(status = 1))
         AccountRepository(db, sync).track("ac_auto_confirm", "$desc|$money")
         return bill

@@ -62,4 +62,33 @@ class AssetsTest {
         repo.setVisible(owed.id, false)
         assertEquals("李四", repo.iouNames())
     }
+
+    @Test
+    fun summaryExcludesHiddenAndNonTotal() {
+        val repo = AssetRepository(db())
+        repo.save("现金", 1, 3000)
+        repo.save("工资卡", 2, 2000)
+        repo.save("不计入", 2, 7000, isTotalAssets = false)
+        val hidden = repo.save("隐藏卡", 2, 9000)
+        assertNotNull(hidden)
+        repo.setVisible(hidden.id, false)
+        val summary = repo.summary()
+        assertEquals(5000, summary.netCents)
+        assertEquals(5000, summary.positiveCents)
+        assertEquals(0, summary.debtCents)
+        assertEquals(3, summary.visibleCount)
+    }
+
+    @Test
+    fun loanClassIsBorrowing() {
+        val repo = AssetRepository(db())
+        val borrowIn = repo.save("借呗", ASSET_TYPE_BORROW_IN, -1000)
+        val borrowOut = repo.save("借给同事", ASSET_TYPE_BORROW_OUT, 800)
+        assertNotNull(borrowIn)
+        assertNotNull(borrowOut)
+        assertEquals(ASSET_CLASS_LOAN, classOf(borrowIn))
+        assertEquals(ASSET_CLASS_LOAN, classOf(borrowOut))
+        assertEquals(setOf("借呗", "借给同事"), repo.iouNames().split(",").toSet())
+        assertTrue(formTypes().none { it.classId == ASSET_CLASS_LOAN })
+    }
 }

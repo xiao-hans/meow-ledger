@@ -2,9 +2,30 @@ package com.meow.ledger.shared.manage
 
 import com.meow.ledger.shared.db.Assets
 import com.meow.ledger.shared.db.MeowDatabase
+import com.meow.ledger.shared.bills.assetDeltas
 
-/** 账户类型，对齐 React 的 assetTypes 兜底列表。 */
-data class AssetType(val id: Long, val key: String, val title: String)
+/** 账户大类：资金 / 信用 / 充值 / 借款。 */
+const val ASSET_CLASS_FUND = 1L
+const val ASSET_CLASS_CREDIT = 2L
+const val ASSET_CLASS_RECHARGE = 3L
+const val ASSET_CLASS_LOAN = 4L
+
+/** 借入 / 借出两个借款子类型。 */
+const val ASSET_TYPE_BORROW_IN = 19L
+const val ASSET_TYPE_BORROW_OUT = 20L
+
+/**
+ * 账户类型。`id` 是子类型（写 `assets.type_id`），`classId` 是大类（写 `assets.type`）。
+ */
+data class AssetType(val id: Long, val key: String, val title: String, val classId: Long = ASSET_CLASS_FUND)
+
+/** 账户汇总：净值为计入总资产的可见账户之和，负债另给绝对值。 */
+data class AssetSummary(
+    val netCents: Long,
+    val positiveCents: Long,
+    val debtCents: Long,
+    val visibleCount: Int,
+)
 
 /**
  * 资金账户。
@@ -69,7 +90,7 @@ class AssetRepository(private val db: MeowDatabase) {
             val row = Assets(
                 id = next,
                 type_id = type.id,
-                type = type.id,
+                type = type.classId,
                 type_name = type.key,
                 type_title = type.title,
                 name = name,
@@ -93,7 +114,7 @@ class AssetRepository(private val db: MeowDatabase) {
         val old = one(id) ?: return null
         val row = old.copy(
             type_id = type.id,
-            type = type.id,
+            type = type.classId,
             type_name = type.key,
             type_title = type.title,
             name = name,
@@ -123,34 +144,49 @@ class AssetRepository(private val db: MeowDatabase) {
         return true
     }
 
-    /** 借据名单，逗号拼接，对齐 FundAccount/GetIOU。 */
+    /**
+     * 借据名单，逗号拼接。
+     * 注意 `FundAccount/GetIOU` 契约是按 status 取欠条模板 URL，不是本方法。
+     */
     fun iouNames(): String = all()
-        .filter { it.type == IOU_TYPE && it.status == VISIBLE }
+        .filter { classOf(it) == ASSET_CLASS_LOAN && it.status == VISIBLE }
         .joinToString(",") { it.name }
 
-    /** 资产流水：该账户的全部账单变动，正为入账、负为出账，附逐笔余额（按天倒序）。 */
-    fun flow(assetId: Long): List<AssetFlowRow> {
+    /**
+     * 净值口径：只算 `status == 1` 的可见账户；`is_total_assets == 0` 的账户不计入合计，
+     * 但仍算可见账户数。负债以负数计入净值，另给绝对值。
+     */
+    fun summary(): AssetSummary {
+        val rows = visible()
+        val counted = rows.filter { it.is_total_assets == 1L }
+        val positive = counted.filter { it.balance_cents > 0 }.sumOf { it.balance_cents }
+        val debt = counted.filter { it.balance_cents < 0 }.sumOf { -it.balance_cents }
+        return AssetSummary(
+            netCents = counted.sumOf { it.balance_cents },
+            positiveCents = positive,
+            debtCents = debt,
+            visibleCount = rows.size,
+        )
+    }
+
+    /**
+     * 资产流水：该账户的全部账单变动，正为入账、负为出账，附逐笔余额（按天倒序）。
+     * 逐笔余额始终按全量账单链推算，`fromDay..toDay` 只过滤返回行。
+     */
+    fun flow(assetId: Long, fromDay: Long = 0L, toDay: Long = Long.MAX_VALUE): List<AssetFlowRow> {
         val rows = db.billQueries.selectAll().executeAsList()
             .filter { it.status == 0L && (it.from_assets_id == assetId || it.to_assets_id == assetId) }
             .sortedBy { it.day }
         val delta: (com.meow.ledger.shared.db.Bill) -> Long = { bill ->
-            when (bill.type) {
-                com.meow.ledger.shared.bills.TYPE_EXPENSE -> if (bill.from_assets_id == assetId) -bill.money else 0L
-                com.meow.ledger.shared.bills.TYPE_INCOME -> if (bill.to_assets_id == assetId) bill.money else 0L
-                else -> {
-                    var d = 0L
-                    if (bill.from_assets_id == assetId) d -= bill.money
-                    if (bill.to_assets_id == assetId) d += bill.money
-                    d
-                }
-            }
+            assetDeltas(bill).sumOf { (id, cents) -> if (id == assetId) cents else 0L }
         }
         val current = one(assetId)?.balance_cents ?: 0L
         var running = current - rows.sumOf(delta)
         return rows.map { bill ->
             running += delta(bill)
             AssetFlowRow(bill.client_id, bill.day, bill.desc, delta(bill), running)
-        }.sortedByDescending { it.day }
+        }.filter { it.day in fromDay..toDay }
+            .sortedByDescending { it.day }
     }
 }
 
@@ -170,11 +206,21 @@ private const val VISIBLE = 1L
 private const val HIDDEN = 0L
 internal const val IOU_TYPE = 6L
 
-val ASSET_TYPES = listOf(
-    AssetType(1, "cash", "现金"),
-    AssetType(2, "bank", "银行卡"),
-    AssetType(3, "credit", "信用卡"),
-    AssetType(4, "alipay", "支付宝"),
-    AssetType(5, "wechat", "微信"),
-    AssetType(6, "iou", "借条"),
+val ASSET_TYPES: List<AssetType> = listOf(
+    AssetType(1, "cash", "现金", ASSET_CLASS_FUND),
+    AssetType(2, "bank", "银行卡", ASSET_CLASS_FUND),
+    AssetType(3, "credit", "信用卡", ASSET_CLASS_CREDIT),
+    AssetType(4, "alipay", "支付宝", ASSET_CLASS_FUND),
+    AssetType(5, "wechat", "微信", ASSET_CLASS_FUND),
+    AssetType(6, "iou", "借条", ASSET_CLASS_LOAN),
+    AssetType(ASSET_TYPE_BORROW_IN, "borrow_in", "借入", ASSET_CLASS_LOAN),
+    AssetType(ASSET_TYPE_BORROW_OUT, "borrow_out", "借出", ASSET_CLASS_LOAN),
 )
+
+/** 先按 `type_id` 查（新行正确），查不到再退回旧的 `type` 字段。 */
+internal fun classOf(asset: Assets): Long =
+    ASSET_TYPES.firstOrNull { it.id == asset.type_id }?.classId
+        ?: if (asset.type in 1L..4L) asset.type else ASSET_CLASS_FUND
+
+/** 通用账户表单只列 1–3 类；借款账户走借贷页。 */
+fun formTypes(): List<AssetType> = ASSET_TYPES.filter { it.classId != ASSET_CLASS_LOAN }

@@ -46,7 +46,10 @@ class RefundRepository(private val db: MeowDatabase) {
             create_date = now,
             update_date = now,
         )
-        db.refundQueries.upsert(row)
+        db.transaction {
+            db.refundQueries.upsert(row)
+            adjustAsset(db, assetId, cents)
+        }
         return row
     }
 
@@ -72,12 +75,21 @@ class RefundRepository(private val db: MeowDatabase) {
             asset_id = assetId,
             update_date = day * 1000000,
         )
-        db.refundQueries.upsert(row)
+        db.transaction {
+            adjustAsset(db, old.asset_id, -old.money)
+            db.refundQueries.upsert(row)
+            adjustAsset(db, row.asset_id, row.money)
+        }
         return row
     }
 
     fun remove(id: String) {
-        db.refundQueries.deleteOne(id)
+        // Refund.sq 没有 selectOne(id)，用全表取行；退款行数量小，成本可接受。
+        val row = all().firstOrNull { it.id == id } ?: return
+        db.transaction {
+            adjustAsset(db, row.asset_id, -row.money)
+            db.refundQueries.deleteOne(id)
+        }
     }
 }
 

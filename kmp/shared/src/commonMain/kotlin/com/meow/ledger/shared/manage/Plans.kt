@@ -107,15 +107,65 @@ class PlanRepository(private val db: MeowDatabase) {
             update_time = currentTimeMillis(),
         )
         db.planQueries.upsert(row)
-        // 借据联动结清：扣款资产是借条（type=6）时，结清即余额归零。
+        // 借据联动结清：扣款资产是借款类账户时，写一笔结清账单让余额归零并留下流水。
         if (old.deduction_asset_id > 0L) {
             db.assetQueries.selectOne(old.deduction_asset_id).executeAsOneOrNull()?.let { asset ->
-                if (asset.type == IOU_TYPE && asset.balance_cents != 0L) {
-                    db.assetQueries.upsert(asset.copy(balance_cents = 0))
+                if (classOf(asset) == ASSET_CLASS_LOAN && asset.balance_cents != 0L) {
+                    val money = kotlin.math.abs(asset.balance_cents)
+                    val bill = if (asset.balance_cents > 0) {
+                        clearingBill(old.id, money, 14L, from = asset.id, to = 0L, desc = "结清：${asset.name}")
+                    } else {
+                        clearingBill(old.id, money, 15L, from = 0L, to = asset.id, desc = "结清：${asset.name}")
+                    }
+                    com.meow.ledger.shared.bills.BillsRepository(db).saveWithBalance(bill)
                 }
             }
         }
         return row
+    }
+
+    /** 结清借条账户的账单：正余额收回（type 14），负余额还清（type 15）。 */
+    private fun clearingBill(
+        planId: String,
+        money: Long,
+        type: Long,
+        from: Long,
+        to: Long,
+        desc: String,
+    ): com.meow.ledger.shared.db.Bill {
+        val now = currentTimeMillis()
+        return com.meow.ledger.shared.db.Bill(
+            member_id = LOCAL_MEMBER_ID,
+            client_id = "payoff-$planId-${Random.nextLong()}",
+            money = money,
+            refund_money = 0,
+            type = type,
+            exchange = 0,
+            book_id = DEFAULT_BOOK_ID,
+            member_cate_id = 0,
+            currency = "CNY",
+            day = com.meow.ledger.shared.stats.todayAsDay(),
+            desc = desc,
+            not_in_budget = 0,
+            images = "",
+            update_date = now,
+            create_date = now,
+            status = 0,
+            to_assets_id = to,
+            from_assets_id = from,
+            interest = 0,
+            interest_reckon_type = 0,
+            tag_ids = "",
+            source = 0,
+            import_id = 0,
+            repayment_day = 0,
+            local_create_time = now,
+            local_update_time = now,
+            installment_plan_id = planId,
+            installment_num = 0,
+            installment_money = 0,
+            installment_interest = 0,
+        )
     }
 
     /** 删除分期计划与其每一期。已入账的账单保留。 */

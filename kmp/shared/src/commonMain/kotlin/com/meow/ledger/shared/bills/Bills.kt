@@ -66,15 +66,22 @@ class BillsRepository(private val db: MeowDatabase, private val sync: SyncEngine
         db.billQueries.upsert(bill)
     }
 
-    /** 记一笔并联动资产余额：支出扣 from 卡、收入加 to 卡、转账两头走。 */
-    fun saveWithBalance(bill: Bill) {
+    /**
+     * 记一笔并联动资产余额：支出扣 from 卡、收入加 to 卡、转账两头走。
+     * 同 client_id 视为编辑，先回滚旧影响再记新的，避免重复扣款。
+     * `track` 为 false 时由调用方自行上报，避免同一次确认写两条行为。
+     */
+    fun saveWithBalance(bill: Bill, track: Boolean = true) {
         // 本地优先：先落库，再异步入队。云端不可达不影响这一步的结果。
         // 同 client_id 已存在说明是编辑，走 Bills/Update；新账单走 Bills/Create。
-        val existed = db.billQueries.selectOne(bill.member_id, bill.client_id).executeAsOneOrNull() != null
-        db.billQueries.upsert(bill)
-        applyBalance(bill)
-        AccountRepository(db, sync).track("ac_add_bill", "${bill.client_id}|${bill.money}|${bill.type}")
-        enqueueBillWrite(if (existed) "Bills/Update" else "Bills/Create", bill)
+        val old = db.billQueries.selectOne(bill.member_id, bill.client_id).executeAsOneOrNull()
+        db.transaction {
+            if (old != null) applyAssetDeltas(db, old, sign = -1L)
+            db.billQueries.upsert(bill)
+            applyAssetDeltas(db, bill)
+        }
+        if (track) AccountRepository(db, sync).track("ac_add_bill", "${bill.client_id}|${bill.money}|${bill.type}")
+        enqueueBillWrite(if (old != null) "Bills/Update" else "Bills/Create", bill)
     }
 
     /**
@@ -120,23 +127,11 @@ class BillsRepository(private val db: MeowDatabase, private val sync: SyncEngine
     /** 删一笔并回滚资产余额，与 [saveWithBalance] 对称。 */
     fun deleteWithBalance(memberId: Long, clientId: String) {
         val bill = db.billQueries.selectOne(memberId, clientId).executeAsOneOrNull() ?: return
-        db.billQueries.deleteOne(memberId, clientId)
-        // 用负金额复用同一套联动逻辑，收入/支出/转账的回滚方向自动对称。
-        applyBalance(bill.copy(money = -bill.money))
-        enqueueBillDelete(memberId, clientId)
-    }
-
-    private fun applyBalance(bill: Bill) {
-        val from = if (bill.from_assets_id == 0L) null else db.assetQueries.selectOne(bill.from_assets_id).executeAsOneOrNull()
-        val to = if (bill.to_assets_id == 0L) null else db.assetQueries.selectOne(bill.to_assets_id).executeAsOneOrNull()
-        when (bill.type) {
-            TYPE_EXPENSE -> from?.let { db.assetQueries.upsert(it.copy(balance_cents = it.balance_cents - bill.money)) }
-            TYPE_INCOME -> to?.let { db.assetQueries.upsert(it.copy(balance_cents = it.balance_cents + bill.money)) }
-            TYPE_TRANSFER -> {
-                from?.let { db.assetQueries.upsert(it.copy(balance_cents = it.balance_cents - bill.money)) }
-                to?.let { db.assetQueries.upsert(it.copy(balance_cents = it.balance_cents + bill.money)) }
-            }
+        db.transaction {
+            db.billQueries.deleteOne(memberId, clientId)
+            applyAssetDeltas(db, bill, sign = -1L)
         }
+        enqueueBillDelete(memberId, clientId)
     }
 
     fun delete(memberId: Long, clientId: String) {
@@ -174,10 +169,12 @@ class BillsRepository(private val db: MeowDatabase, private val sync: SyncEngine
             )
         }
         changed.forEach { (old, updated) ->
-            db.billQueries.upsert(updated)
-            if (old.from_assets_id != updated.from_assets_id || old.to_assets_id != updated.to_assets_id) {
-                applyBalance(old.copy(money = -old.money))
-                applyBalance(updated)
+            db.transaction {
+                db.billQueries.upsert(updated)
+                if (old.from_assets_id != updated.from_assets_id || old.to_assets_id != updated.to_assets_id) {
+                    applyAssetDeltas(db, old, sign = -1L)
+                    applyAssetDeltas(db, updated)
+                }
             }
             enqueueBillWrite("Bills/Update", updated)
         }

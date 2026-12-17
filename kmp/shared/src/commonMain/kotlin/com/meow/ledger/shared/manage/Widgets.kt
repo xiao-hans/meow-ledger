@@ -175,12 +175,12 @@ class WidgetRepository(private val db: MeowDatabase) {
     }
 
     private fun assets(): WidgetPreview {
-        val rows = db.assetQueries.selectAll().executeAsList().filter { it.status == 0L }
+        val summary = AssetRepository(db).summary()
         return WidgetPreview(
             firstLabel = "总资产",
-            firstValue = rows.sumOf { it.balance_cents },
+            firstValue = summary.netCents,
             secondLabel = "账户",
-            secondValue = rows.size.toLong(),
+            secondValue = summary.visibleCount.toLong(),
             secondMoney = false,
         )
     }
