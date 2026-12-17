@@ -1,4 +1,4 @@
--- 预算。day 为月份 yyyyMM；money / acf_money / carry_down 均为整数分。
+-- 预算。day 为月份 yyyyMM；money / acf_money 为整数分，carry_down / is_copy 为 0/1 布尔开关。
 CREATE TABLE budget (
   book_id INTEGER NOT NULL,
   day INTEGER NOT NULL,

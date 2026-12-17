@@ -1,6 +1,7 @@
 package com.meow.ledger.shared.manage
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.meow.ledger.shared.db.Budget
 import com.meow.ledger.shared.db.MeowDatabase
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -8,10 +9,13 @@ import kotlin.test.assertEquals
 /** M14：桌面小组件额外行配置存取。 */
 class WidgetConfigTest {
 
-    private fun repo(): WidgetRepository {
+    private fun repo(): WidgetRepository = repoWithDb().first
+
+    private fun repoWithDb(): Pair<WidgetRepository, MeowDatabase> {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         MeowDatabase.Schema.create(driver)
-        return WidgetRepository(MeowDatabase(driver))
+        val db = MeowDatabase(driver)
+        return WidgetRepository(db) to db
     }
 
     @Test
@@ -79,5 +83,27 @@ class WidgetConfigTest {
         assertEquals(false, repo.preview(WIDGET_KIND_TICKET, 202611, 20261115).secondMoney)
         assertEquals(false, repo.preview(WIDGET_KIND_QUICK, 202611, 20261115).secondMoney)
         assertEquals(false, repo.preview(WIDGET_KIND_SAVE, 202611, 20261115).secondMoney)
+    }
+
+    @Test
+    fun budgetPreviewIncludesCarryIn() {
+        val (repo, db) = repoWithDb()
+        // 直接摆一条带结转额的下月预算行，绕开 rolloverInto 的幂等分支，只验小组件取值口径。
+        db.budgetQueries.upsert(
+            Budget(
+                book_id = 1,
+                day = 202612,
+                money = 10000,
+                acf_money = 4000,
+                is_remind = 0,
+                remind_rate = 50,
+                carry_down = 1,
+                is_copy = 0,
+            ),
+        )
+        val preview = repo.preview(WIDGET_KIND_BUDGET, 202612, 20261215)
+        // 预算行要读结转后的有效总额，不是只读当月设定。
+        assertEquals(14000, preview.firstValue)
+        assertEquals(14000, preview.secondValue)
     }
 }

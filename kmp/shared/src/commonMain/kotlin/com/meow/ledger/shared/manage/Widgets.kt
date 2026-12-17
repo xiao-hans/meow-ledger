@@ -165,8 +165,7 @@ class WidgetRepository(private val db: MeowDatabase) {
 
     private fun budget(yearMonth: Long): WidgetPreview {
         val view = BudgetRepository(db).view(yearMonth)
-        val total = view.budget?.money ?: 0
-        return WidgetPreview("预算", total, "剩余", total - view.spent)
+        return WidgetPreview("预算", view.effectiveTotal, "剩余", view.remaining)
     }
 
     private fun plan(): WidgetPreview {

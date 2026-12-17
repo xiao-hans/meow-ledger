@@ -46,7 +46,7 @@ class AppWidgetReceiver : AppWidgetProvider() {
             val ym = day / 100
             if (WIDGET_ROW_BUDGET in rows) {
                 val view = BudgetRepository(db).view(ym)
-                extras[WIDGET_ROW_BUDGET] = "预算 " + money(view.budget?.money ?: 0) + " · 已用 " + money(view.spent)
+                extras[WIDGET_ROW_BUDGET] = "预算 " + money(view.effectiveTotal) + " · 已用 " + money(view.spent)
             }
             if (WIDGET_ROW_PLAN in rows) {
                 val plans = PlanRepository(db).savePlans().filter { it.status != 2L }

@@ -575,6 +575,10 @@ private fun MainApp(
                             { minePage = it },
                             ::leaveMinePage,
                             { openBill = it },
+                            selectedBookId,
+                            selectedMonth.toLong(),
+                            { selectedBookId = it },
+                            { selectedMonth = shiftMonth(selectedMonth, it) },
                             paymentNotice,
                             if (target.kind == DeepLinkTarget.Kind.QQ_AUTH) target.url else "",
                             { revision++; AppGraph.permissionHost?.refreshWidgets() },
@@ -777,16 +781,32 @@ private fun MinePages(
     onOpen: (String) -> Unit,
     onBack: () -> Unit,
     onOpenBill: (String) -> Unit,
+    selectedBookId: Long,
+    selectedMonth: Long,
+    onSelectBook: (Long) -> Unit,
+    onMonthDelta: (Int) -> Unit,
     paymentNotice: String = "",
     qqAuthRaw: String = "",
     onLedgerChanged: () -> Unit = {},
     onCompose: () -> Unit = {},
 ) {
     val database = AppGraph.database
-    val month = com.meow.ledger.shared.stats.periodSpan(com.meow.ledger.shared.stats.TrendPeriod.MONTH, 1).second / 100
+    val month = selectedMonth
     val books = BookRepository(database).books().map { it.id to it.name }
     when {
-        page.startsWith("budget") -> BudgetPage(BudgetRepository(database), month, page, onOpen, onBack)
+        page.startsWith("budget") -> BudgetPage(
+            BudgetRepository(database),
+            month,
+            selectedBookId.takeIf { it != 0L } ?: BookRepository(database).defaultBookId(),
+            books,
+            page,
+            onOpen,
+            onBack,
+            onOpenBill,
+            onSelectBook,
+            onMonthDelta,
+            onCompose,
+        )
         page == "search" -> SearchPage(ExchangeRepository(database), books, onOpenBill, onBack)
         page == "batch" -> BatchPage(onBack)
         page == "export" || page == "import" || page.startsWith("import:") -> ExchangePage(ExchangeRepository(database), AccountRepository(database, AppGraph.sync), page, onOpen, onBack)

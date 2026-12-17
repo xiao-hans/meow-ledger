@@ -2,25 +2,57 @@ package com.meow.ledger.shared.manage
 
 import com.meow.ledger.shared.bills.TYPE_EXPENSE
 import com.meow.ledger.shared.bills.netPaid
+import com.meow.ledger.shared.bills.shiftMonth
+import com.meow.ledger.shared.db.Bill
 import com.meow.ledger.shared.db.Budget
 import com.meow.ledger.shared.db.Cate_budget
 import com.meow.ledger.shared.db.MeowDatabase
 
-/** 一个分类在当月的预算与已用，金额都是分。 */
+/** 样本提醒比例的缺省值：剩余 50% 时提醒（样本按剩余比例配置，不是已用比例）。 */
+const val DEFAULT_REMIND_RATE = 50L
+
+/** 一个分类在当月的预算与已用，金额都是分。acfMoney 是从上月结转到本月的余额。 */
 data class CategoryBudget(
     val categoryId: Long,
     val title: String,
     val money: Long,
     val spent: Long,
-)
+    val acfMoney: Long = 0L,
+) {
+    /** 本月这个分类真正可用的额度：本月预算 + 上月结转。 */
+    val effective: Long get() = money + acfMoney
+}
 
-/** 一个月的预算全貌。没设过预算时 budget 为空。 */
+/**
+ * 一个月的预算全貌。没设过预算时 budget 为空。
+ * `spent` 只算计入预算的支出；`excludedSpent` 是标了「不计入预算」的支出，两者不重叠。
+ */
 data class BudgetView(
-    val month: Long,
+    val yearMonth: Long,
+    val bookId: Long,
     val budget: Budget?,
-    val spent: Long,
     val categories: List<CategoryBudget>,
-)
+    val spent: Long,
+    val excludedSpent: Long,
+    val includedBills: List<Bill>,
+    val excludedBills: List<Bill>,
+    /** client_id → 已退金额（分）。明细页展示净额时用它，避免与汇总的 spent 对不上。 */
+    val refunds: Map<String, Long> = emptyMap(),
+) {
+    val budgetMoney: Long get() = budget?.money ?: 0L
+    val carryIn: Long get() = budget?.acf_money ?: 0L
+
+    /** 本月有效总预算 = 本月设定 + 上月结转。 */
+    val effectiveTotal: Long get() = budgetMoney + carryIn
+    val remaining: Long get() = effectiveTotal - spent
+    val overspent: Boolean get() = remaining < 0L
+    val categoryTotal: Long get() = categories.sumOf { it.effective }
+
+    /** 已用百分比，向上取整；有效预算为 0 时返回 0，不除零。 */
+    val usedPercent: Int
+        get() = if (effectiveTotal <= 0L) 0
+        else ((spent * 100 + effectiveTotal - 1) / effectiveTotal).coerceAtMost(999).toInt()
+}
 
 class BudgetRepository(private val db: MeowDatabase) {
 
@@ -29,29 +61,53 @@ class BudgetRepository(private val db: MeowDatabase) {
         val budget = db.budgetQueries.selectOne(bookId, yearMonth).executeAsOneOrNull()
         val cateBudgets = db.budgetQueries.selectByMonth(bookId, yearMonth).executeAsList()
             .associateBy { it.member_cate_id }
-        val spent = spentByCategory(yearMonth, bookId)
+        val bills = billsOfMonth(yearMonth, bookId)
+        val included = bills.filter { it.not_in_budget == 0L }
+        val excluded = bills.filter { it.not_in_budget != 0L }
+        val spent = spentOf(included)
         val categories = db.categoryQueries.selectAllOfType(TYPE_EXPENSE).executeAsList()
             .map { category ->
+                val row = cateBudgets[category.id]
                 CategoryBudget(
                     categoryId = category.id,
                     title = category.title,
-                    money = cateBudgets[category.id]?.money ?: 0,
+                    money = row?.money ?: 0,
                     spent = spent[category.id] ?: 0,
+                    acfMoney = row?.acf_money ?: 0,
                 )
             }
         return BudgetView(
-            month = yearMonth,
+            yearMonth = yearMonth,
+            bookId = bookId,
             budget = budget,
-            spent = spent.values.sum(),
             categories = categories,
+            spent = spent.values.sum(),
+            excludedSpent = spentOf(excluded).values.sum(),
+            includedBills = included,
+            excludedBills = excluded,
+            refunds = refundsOf(bills),
         )
     }
 
-    /** 设置月预算。money 为 0 时清掉这个月的预算和分类预算。 */
-    fun save(yearMonth: Long, money: Long, remind: Boolean, remindRate: Long, bookId: Long = DEFAULT_BOOK_ID) {
+    /**
+     * 设置月预算。money 为 0 时清掉这个月的预算和分类预算，返回 null。
+     *
+     * `carryDown` / `isCopy` 传 null 表示保留库里的现值，不是关掉 —— 既有三参调用点行为不变。
+     * 手动设置预算会把 `acf_money` 归零，即打断上月结转（对齐样本 `BudgetEditDialog` 保存时
+     * `setAcfMoney(0)`）。
+     */
+    fun save(
+        yearMonth: Long,
+        money: Long,
+        remind: Boolean,
+        remindRate: Long,
+        bookId: Long = DEFAULT_BOOK_ID,
+        carryDown: Boolean? = null,
+        isCopy: Boolean? = null,
+    ): Budget? {
         if (money <= 0) {
             clear(yearMonth, bookId)
-            return
+            return null
         }
         val current = db.budgetQueries.selectOne(bookId, yearMonth).executeAsOneOrNull()
         db.budgetQueries.upsert(
@@ -59,13 +115,14 @@ class BudgetRepository(private val db: MeowDatabase) {
                 book_id = bookId,
                 day = yearMonth,
                 money = money,
-                acf_money = current?.acf_money ?: 0,
+                acf_money = 0,
                 is_remind = if (remind) 1 else 0,
                 remind_rate = remindRate.coerceIn(1, 100),
-                carry_down = current?.carry_down ?: 0,
-                is_copy = current?.is_copy ?: 0,
+                carry_down = carryDown?.let { if (it) 1L else 0L } ?: current?.carry_down ?: 0,
+                is_copy = isCopy?.let { if (it) 1L else 0L } ?: current?.is_copy ?: 0,
             ),
         )
+        return db.budgetQueries.selectOne(bookId, yearMonth).executeAsOneOrNull()
     }
 
     /** 设置一个分类的预算。money 为 0 时清掉这个分类。 */
@@ -92,15 +149,18 @@ class BudgetRepository(private val db: MeowDatabase) {
         db.budgetQueries.deleteCateOne(bookId, yearMonth, categoryId)
     }
 
-    /** 复制上月预算到本月（Budget/CreateBudget 的 isCopy 语义）。上月没设预算返回 null。 */
+    /**
+     * 复制上月预算到本月（Budget/CreateBudget 的 isCopy 语义）。上月没设预算返回 null。
+     * 复制是「重新设定」，结转额必须归零，不搬上月的 acf_money。
+     */
     fun copyPrevious(yearMonth: Long, bookId: Long = DEFAULT_BOOK_ID): Budget? {
         val year = (yearMonth / 100).toInt()
         val month = (yearMonth % 100).toInt()
         val previous = if (month == 1) (year - 1) * 100L + 12 else yearMonth - 1
         val last = db.budgetQueries.selectOne(bookId, previous).executeAsOneOrNull() ?: return null
-        db.budgetQueries.upsert(last.copy(day = yearMonth, is_copy = 1))
+        db.budgetQueries.upsert(last.copy(day = yearMonth, acf_money = 0, is_copy = 1))
         db.budgetQueries.selectByMonth(bookId, previous).executeAsList().forEach { cate ->
-            db.budgetQueries.upsertCate(cate.copy(day = yearMonth))
+            db.budgetQueries.upsertCate(cate.copy(day = yearMonth, acf_money = 0))
         }
         return db.budgetQueries.selectOne(bookId, yearMonth).executeAsOneOrNull()
     }
@@ -115,23 +175,99 @@ class BudgetRepository(private val db: MeowDatabase) {
             if (db.budgetQueries.selectOne(bookId, toMonth).executeAsOneOrNull() != null) continue
             val cates = db.budgetQueries.selectByMonth(bookId, fromMonth).executeAsList()
             db.budgetQueries.deleteCatesOfMonth(bookId, toMonth)
-            db.budgetQueries.upsert(source.copy(day = toMonth, is_copy = 1))
-            cates.forEach { cate -> db.budgetQueries.upsertCate(cate.copy(day = toMonth)) }
+            db.budgetQueries.upsert(source.copy(day = toMonth, acf_money = 0, is_copy = 1))
+            cates.forEach { cate -> db.budgetQueries.upsertCate(cate.copy(day = toMonth, acf_money = 0)) }
             copied++
         }
         return copied
     }
 
-    private fun spentByCategory(yearMonth: Long, bookId: Long): Map<Long, Long> {
+    /**
+     * 把 [sourceMonth] 的结余滚进下个月，返回新建的下月预算行；不该结转或已结转时返回 null。
+     *
+     * 触发条件：来源月 `carry_down = 1`（结转结余）或 `is_copy = 1`（只复制额度，不结转）。
+     * 幂等：目标月已有 budget 行就什么都不做，重复调用不会叠加。
+     *
+     * 负结余截断为 0：来源月超支时不产生负结转。样本服务端行为未确认，本地按「不产生负结转」
+     * 处理，避免下月一开局就是负预算。
+     *
+     * 总预算联动：分类结转额之和可能大于总预算剩余，此时把 `acf_money` 抬到
+     * `分类结转之和 - 本月预算`，保证有效总预算不小于分类有效预算之和。
+     */
+    fun rolloverInto(sourceMonth: Long, bookId: Long = DEFAULT_BOOK_ID): Budget? {
+        val source = db.budgetQueries.selectOne(bookId, sourceMonth).executeAsOneOrNull() ?: return null
+        val carry = source.carry_down == 1L
+        if (!carry && source.is_copy != 1L) return null
+        val targetMonth = shiftMonth(sourceMonth.toInt(), 1).toLong()
+        if (db.budgetQueries.selectOne(bookId, targetMonth).executeAsOneOrNull() != null) return null
+        val spent = spentOf(billsOfMonth(sourceMonth, bookId).filter { it.not_in_budget == 0L })
+        val cateRows = db.budgetQueries.selectByMonth(bookId, sourceMonth).executeAsList()
+        val carries = mutableMapOf<Long, Long>()
+        var cateCarryTotal = 0L
+        for (cate in cateRows) {
+            val carried = if (carry) {
+                (cate.money + cate.acf_money - (spent[cate.member_cate_id] ?: 0L)).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            carries[cate.member_cate_id] = carried
+            cateCarryTotal += carried
+        }
+        val remaining = if (carry) {
+            (source.money + source.acf_money - spent.values.sum()).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        val acf = if (carry) maxOf(remaining, (cateCarryTotal - source.money).coerceAtLeast(0L)) else 0L
+        db.budgetQueries.upsert(
+            Budget(
+                book_id = bookId,
+                day = targetMonth,
+                money = source.money,
+                acf_money = acf,
+                is_remind = source.is_remind,
+                remind_rate = source.remind_rate,
+                carry_down = source.carry_down,
+                is_copy = 0,
+            ),
+        )
+        cateRows.forEach { cate ->
+            db.budgetQueries.upsertCate(
+                Cate_budget(
+                    book_id = bookId,
+                    day = targetMonth,
+                    member_cate_id = cate.member_cate_id,
+                    money = cate.money,
+                    acf_money = carries[cate.member_cate_id] ?: 0L,
+                ),
+            )
+        }
+        return db.budgetQueries.selectOne(bookId, targetMonth).executeAsOneOrNull()
+    }
+
+    /**
+     * 打开某个月预算时补跑一次结转，返回新建的下月行；不需要结转或已经结转时返回 null。
+     * 幂等由 [rolloverInto] 的目标月存在性检查保证，可以每次进页面都调。
+     */
+    fun ensureCarryOver(yearMonth: Long, bookId: Long = DEFAULT_BOOK_ID): Budget? =
+        rolloverInto(shiftMonth(yearMonth.toInt(), -1).toLong(), bookId)
+
+    private fun billsOfMonth(yearMonth: Long, bookId: Long): List<Bill> {
         val from = yearMonth * 100 + 1
         val to = yearMonth * 100 + 31
-        val bills = db.billQueries.selectByRange(bookId, from, to).executeAsList()
-            .filter { it.type == TYPE_EXPENSE && it.not_in_budget == 0L }
-        return bills.groupBy { it.member_cate_id }.mapValues { (_, items) ->
-            items.sumOf { bill ->
-                val refunded = db.refundQueries.selectByBill(bill.client_id).executeAsList().sumOf { it.money }
-                netPaid(bill.money, refunded)
-            }
-        }
+        return db.billQueries.selectByRange(bookId, from, to).executeAsList()
+            .filter { it.type == TYPE_EXPENSE }
     }
+
+    /** 按分类汇总净支出（金额扣掉退款）。 */
+    private fun spentOf(bills: List<Bill>): Map<Long, Long> = bills.groupBy { it.member_cate_id }.mapValues { (_, items) ->
+        items.sumOf { netPaid(it.money, refundsOf(it.client_id)) }
+    }
+
+    /** 单张账单的已退金额（分）。明细页展示净额要和汇总的 spent 用同一套口径。 */
+    private fun refundsOf(billClientId: String): Long =
+        db.refundQueries.selectByBill(billClientId).executeAsList().sumOf { it.money }
+
+    private fun refundsOf(bills: List<Bill>): Map<String, Long> =
+        bills.associate { it.client_id to refundsOf(it.client_id) }
 }
