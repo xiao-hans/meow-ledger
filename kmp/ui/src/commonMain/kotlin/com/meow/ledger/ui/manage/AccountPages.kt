@@ -477,7 +477,6 @@ private fun SettingsHome(
             onDismiss = { confirm = false },
         )
     }
-    if (version < 0) onNotice("")
 }
 
 /** 消息推送。本复刻不接远程推送通道；账单提醒只在本机用通知发出，需要通知权限。 */
