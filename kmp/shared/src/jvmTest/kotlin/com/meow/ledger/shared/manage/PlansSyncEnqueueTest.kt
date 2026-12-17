@@ -237,4 +237,38 @@ class PlansSyncEnqueueTest {
         assertTrue(fixture.repo.installmentItems(plan.id).all { it.status == 1L })
         assertEquals(6L, fixture.repo.installment(plan.id)!!.executed_count)
     }
+
+    private fun billOf(planId: String, clientId: String) = com.meow.ledger.shared.db.Bill(
+        member_id = 0, client_id = clientId, money = 3000, refund_money = 0,
+        type = 1, exchange = 0, book_id = 1, member_cate_id = 1, currency = "CNY",
+        day = 20261217, desc = "分期", not_in_budget = 0, images = "", update_date = 0,
+        create_date = 0, status = 0, to_assets_id = 0, from_assets_id = 0,
+        interest = 0, interest_reckon_type = 0, tag_ids = "", source = 0,
+        import_id = 0, repayment_day = 0, local_create_time = 0, local_update_time = 0,
+        installment_plan_id = planId, installment_num = 1, installment_money = 3000,
+        installment_interest = 0,
+    )
+
+    @Test
+    fun deletePlanKeepsBillsAndReportsSaveBillTrue() {
+        val fixture = setup()
+        val plan = fixture.repo.createInstallment("手机", 10000, count = 3)
+        fixture.db.billQueries.upsert(billOf(plan.id, "keep-bill"))
+        fixture.repo.deleteInstallment(plan.id)
+        val row = fixture.db.pending().last { it.path == "ConsumptionInstallment/Delete" }
+        assertEquals("true", row.payloadObject().text("isSaveBill"))
+        assertTrue(fixture.db.billQueries.selectOne(0, "keep-bill").executeAsOneOrNull() != null)
+        assertTrue(fixture.repo.installmentBills(plan.id).isEmpty())
+    }
+
+    @Test
+    fun deletePlanWithBillsRemovesThemAndReportsSaveBillFalse() {
+        val fixture = setup()
+        val plan = fixture.repo.createInstallment("手机", 10000, count = 3)
+        fixture.db.billQueries.upsert(billOf(plan.id, "drop-bill"))
+        fixture.repo.deleteInstallment(plan.id, deleteBills = true)
+        val row = fixture.db.pending().last { it.path == "ConsumptionInstallment/Delete" }
+        assertEquals("false", row.payloadObject().text("isSaveBill"))
+        assertTrue(fixture.db.billQueries.selectOne(0, "drop-bill").executeAsOneOrNull() == null)
+    }
 }

@@ -5,12 +5,16 @@ import com.meow.ledger.shared.bills.BillsRepository
 import com.meow.ledger.shared.bills.TYPE_TRANSFER
 import com.meow.ledger.shared.bills.applyAssetDeltas
 import com.meow.ledger.shared.bills.centsToYuan
+import com.meow.ledger.shared.db.Assets
 import com.meow.ledger.shared.db.Bill
+import com.meow.ledger.shared.db.Bill_book
+import com.meow.ledger.shared.db.Category
 import com.meow.ledger.shared.db.Installment_item
 import com.meow.ledger.shared.db.Installment_plan
 import com.meow.ledger.shared.db.MeowDatabase
 import com.meow.ledger.shared.db.Save_plan
 import com.meow.ledger.shared.db.Save_plan_item
+import com.meow.ledger.shared.db.Tag
 import com.meow.ledger.shared.network.SyncEngine
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -105,6 +109,19 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
     fun installmentItems(planId: String): List<Installment_item> =
         db.planQueries.selectInstallmentItems(planId).executeAsList()
 
+    /** 可选的扣款账户。UI 用它填「扣款账户」选择器，不直接碰数据库。 */
+    fun assets(): List<Assets> = AssetRepository(db).visible()
+
+    /** 可选的账本。 */
+    fun books(): List<Bill_book> = BookRepository(db).books()
+
+    /** 可选的分类。`bookId = 0` 表示全部账本。 */
+    fun categories(type: Long = 1L, bookId: Long = 0L): List<Category> =
+        CatalogRepository(db).categories(type, bookId)
+
+    /** 可选的标签。 */
+    fun tags(bookId: Long = DEFAULT_BOOK_ID): List<Tag> = TagRepository(db).list(bookId)
+
     /** 新建一笔分期，并按期数平分生成每一期。 */
     fun createInstallment(
         name: String,
@@ -173,8 +190,16 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
     }
 
     /** 还清：状态改为已结清，剩余金额与利息归零，所有期数标成已还。 */
-    fun payOff(id: String): Installment_plan? {
+    fun payOff(
+        id: String,
+        fromAssetId: Long = 0,
+        remainingInterest: Long = -1,
+        desc: String = "",
+    ): Installment_plan? {
         val old = installment(id) ?: return null
+        // -1 表示沿用计划里的剩余利息；0 表示用户把剩余利息抹成 0（提前结清常见）。
+        val settleInterest = if (remainingInterest < 0) old.remaining_interest else remainingInterest.coerceAtLeast(0)
+        val settleAsset = if (fromAssetId > 0) fromAssetId else old.deduction_asset_id
         val row = old.copy(
             status = INSTALLMENT_PAID_OFF,
             remaining_money = 0,
@@ -192,15 +217,15 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
             path = "ConsumptionInstallment/PayOff",
             payload = buildJsonObject {
                 put("planId", JsonPrimitive(id))
-                put("formFundAccountId", JsonPrimitive(old.deduction_asset_id.toString()))
-                put("remainingInterest", JsonPrimitive(centsToYuan(old.remaining_interest)))
-                put("desc", JsonPrimitive(""))
+                put("formFundAccountId", JsonPrimitive(settleAsset.toString()))
+                put("remainingInterest", JsonPrimitive(centsToYuan(settleInterest)))
+                put("desc", JsonPrimitive(desc))
             },
             clientId = "settle-$id",
         )
         // 借据联动结清：扣款资产是借款类账户时，写一笔结清账单让余额归零并留下流水。
-        if (old.deduction_asset_id > 0L) {
-            db.assetQueries.selectOne(old.deduction_asset_id).executeAsOneOrNull()?.let { asset ->
+        if (settleAsset > 0L) {
+            db.assetQueries.selectOne(settleAsset).executeAsOneOrNull()?.let { asset ->
                 if (classOf(asset) == ASSET_CLASS_LOAN && asset.balance_cents != 0L) {
                     val money = kotlin.math.abs(asset.balance_cents)
                     val bill = if (asset.balance_cents > 0) {
@@ -259,17 +284,44 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         )
     }
 
-    /** 删除分期计划与其每一期。已入账的账单保留。 */
-    fun deleteInstallment(id: String) {
+    /** 该分期已入账的账单，按执行日升序。 */
+    fun installmentBills(planId: String): List<Bill> =
+        db.billQueries.selectAll().executeAsList()
+            .filter { it.installment_plan_id == planId }
+            .sortedBy { it.day }
+
+    /**
+     * 删除分期计划与其每一期。
+     * `deleteBills = false` 只删计划，已入账账单保留（样本「仅删计划」）；
+     * `deleteBills = true` 连同该计划的账单一起删并回滚账户余额（样本「删计划+历史账单」）。
+     */
+    fun deleteInstallment(id: String, deleteBills: Boolean = false) {
+        val bills = installmentBills(id)
         db.transaction {
             db.planQueries.deleteInstallmentItems(id)
             db.planQueries.deletePlan(id)
+            if (!deleteBills) {
+                // 仅删计划：账单保留但解除分期关联（样本 BillDao.q 解绑 installment_*）。
+                bills.forEach {
+                    db.billQueries.upsert(
+                        it.copy(
+                            installment_plan_id = "",
+                            installment_num = 0,
+                            installment_money = 0,
+                            installment_interest = 0,
+                        ),
+                    )
+                }
+            }
         }
+        // 账单删除走统一余额入口，保证账户余额跟着回滚。
+        if (deleteBills) bills.forEach { BillsRepository(db, sync).deleteWithBalance(it.member_id, it.client_id) }
         enqueueWrite(
             path = "ConsumptionInstallment/Delete",
             payload = buildJsonObject {
                 put("planId", JsonPrimitive(id))
-                put("isSaveBill", JsonPrimitive(boolText(true)))
+                // isSaveBill = 保留历史账单：仅删计划时为 true，连账单一起删时为 false。
+                put("isSaveBill", JsonPrimitive(boolText(!deleteBills)))
             },
             clientId = "installment-$id",
         )
@@ -602,6 +654,23 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
     }
 
     private fun newId(prefix: String): String = "$prefix${currentTimeMillis()}${Random.nextInt(1000, 9999)}"
+}
+
+/** `yyyyMMdd` 整数 day → 当日 00:00 毫秒（UTC 口径，与 [billDayOf] 互逆）。非法日期原样按 0 处理。 */
+internal fun dayToMillis(day: Long): Long {
+    if (day !in 19700101..29991231) return 0L
+    val year = day / 10000
+    val mon = day / 100 % 100
+    val dom = day % 100
+    if (mon !in 1..12 || dom !in 1..31) return 0L
+    val adjustedYear = year - if (mon <= 2) 1 else 0
+    val era = if (adjustedYear >= 0) adjustedYear else adjustedYear - 399
+    val yearOfEra = adjustedYear - era * 400
+    val monthPrime = mon + if (mon > 2) -3 else 9
+    val dayOfYear = (153 * monthPrime + 2) / 5 + dom - 1
+    val dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+    val serial = era * 146097 + dayOfEra - 719468
+    return serial * 86_400_000L
 }
 
 private fun currentTimeMillis(): Long = System.currentTimeMillis()
