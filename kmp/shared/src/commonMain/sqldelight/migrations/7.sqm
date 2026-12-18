@@ -1,0 +1,16 @@
+-- 7 → 8：bill.source 对齐样本 Bill.getSourceStr() 枚举（见 Bill.java:349）。
+--
+-- 旧 KMP 自创编码：0手工 / 1通知 / 2截屏 / 3OCR / 4导入 / 5周期。
+-- 样本编码：0手工 / 1、5自动记账 / 2导入账单 / 3定时记账 / 4存钱账单 /
+--          6截屏记账 / 7、8识图记账 / 9、10消费分期。
+-- 迁移映射：旧截屏(2)→新截屏(6)，旧OCR(3)→新OCR(7)，旧导入(4)→新导入(2)，旧周期(5)→新定时(3)。
+-- 其余列与其它表不动；未知值原样保留（样本 default 也是按手工展示，但数据不擅自改写）。
+UPDATE bill SET source = CASE source
+  WHEN 0 THEN 0
+  WHEN 1 THEN 1
+  WHEN 2 THEN 6
+  WHEN 3 THEN 7
+  WHEN 4 THEN 2
+  WHEN 5 THEN 3
+  ELSE source
+END;

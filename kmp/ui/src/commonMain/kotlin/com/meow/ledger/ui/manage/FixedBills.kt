@@ -69,7 +69,7 @@ private fun sampleFixedOf(cycle: Long, day: Long): Pair<Long, Long> = when (cycl
     else -> FIXED_MONTHLY.toLong() to day
 }
 
-/** 周期账：fixed / fixed-new / fixed-edit:<id>。到期自动入账（source=5，幂等），另可加提醒。 */
+/** 周期账：fixed / fixed-new / fixed-edit:<id>。到期自动入账（source=3 周期账，幂等），另可加提醒。 */
 @Composable
 fun FixedBillsPage(repository: FixedBillRepository, page: String, onOpen: (String) -> Unit, onBack: () -> Unit) {
     var notice by remember { mutableStateOf("") }

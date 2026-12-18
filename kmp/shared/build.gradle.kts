@@ -65,8 +65,9 @@ sqldelight {
             // 5：ticket_image（OCR 多选原图/缩略图路径，见 migrations/4.sqm）。
             // 6：qq_session（QQ 登录会话，见 migrations/5.sqm）。
             // 7：周期编码对齐样本（0=每天/工作日、1=周、2=月，见 migrations/6.sqm）。
+            // 8：bill.source 对齐样本 Bill.getSourceStr()（见 migrations/7.sqm）。
             // 此后每次改 .sq 必须同步加 N.sqm 并把 version +1，否则老安装结构漂移、启动即崩。
-            version = 7
+            version = 8
         }
     }
 }

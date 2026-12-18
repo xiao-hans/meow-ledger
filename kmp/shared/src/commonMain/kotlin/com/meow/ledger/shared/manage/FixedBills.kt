@@ -2,6 +2,7 @@ package com.meow.ledger.shared.manage
 
 import com.meow.ledger.shared.auto.billDayOf
 import com.meow.ledger.shared.bills.BillsRepository
+import com.meow.ledger.shared.bills.SOURCE_FIXED
 import com.meow.ledger.shared.bills.centsToYuan
 import com.meow.ledger.shared.db.Bill
 import com.meow.ledger.shared.db.Bill_remind
@@ -130,7 +131,7 @@ class FixedBillRepository(private val db: MeowDatabase, private val sync: SyncEn
 
     private fun newId(): String = "f${currentTimeMillis()}${Random.nextInt(1000, 9999)}"
 
-    /** 到期周期账自动入账：source=5 周期，余额与埋点走 BillsRepository.saveWithBalance；幂等可重入。 */
+    /** 到期周期账自动入账：source=3 周期账，余额与埋点走 BillsRepository.saveWithBalance；幂等可重入。 */
     fun generateDueBills(nowMillis: Long = currentTimeMillis(), memberId: Long = 0L): Int {
         val bills = BillsRepository(db, sync)
         var created = 0
@@ -149,7 +150,7 @@ class FixedBillRepository(private val db: MeowDatabase, private val sync: SyncEn
                         to_assets_id = if (fb.type == 2L) fb.assets_id else 0,
                         from_assets_id = if (fb.type == 2L) 0 else fb.assets_id,
                         interest = 0, interest_reckon_type = 0, tag_ids = fb.tag_ids,
-                        source = 5, import_id = 0L, repayment_day = 0,
+                        source = SOURCE_FIXED, import_id = 0L, repayment_day = 0,
                         local_create_time = nowMillis, local_update_time = nowMillis,
                         installment_plan_id = "", installment_num = 0, installment_money = 0, installment_interest = 0,
                     )
@@ -249,11 +250,7 @@ internal fun periodKey(millis: Long): Long = billDayOf(millis)
 private fun ymdOf(day: Long): Triple<Int, Int, Int> =
     Triple((day / 10_000).toInt(), (day / 100 % 100).toInt(), (day % 100).toInt())
 
-/**
- * yyyyMMdd → 当日 00:00 的 millis。
- * 不复用 Plans.kt 的 dayToMillis：那个函数的 era 计算是错的（少除以 400），
- * 此前无人调用所以一直没暴露，本批首次使用会算出 2032 年。
- */
+/** yyyyMMdd → 当日 00:00 的 millis，与本文件周期推进的 ymdToMillis 同口径。 */
 private fun localDayMillis(day: Long): Long {
     val (y, m, d) = ymdOf(day)
     return ymdToMillis(y, m, d)

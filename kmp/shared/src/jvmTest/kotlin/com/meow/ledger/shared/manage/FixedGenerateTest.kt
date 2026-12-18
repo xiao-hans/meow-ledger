@@ -7,7 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** S8 后续：到期周期账自动入账（source=5），幂等可重入。 */
+/** S8 后续：到期周期账自动入账（source=3 周期账），幂等可重入。 */
 class FixedGenerateTest {
 
     private fun repo(): Triple<FixedBillRepository, BillsRepository, MeowDatabase> {
@@ -27,7 +27,7 @@ class FixedGenerateTest {
         assertEquals(1, fixed.generateDueBills(now))
         val row = bills.get(0, "fixed-${fb.id}-20261101")!!
         assertEquals(150000L, row.money)
-        assertEquals(5L, row.source)
+        assertEquals(3L, row.source)
         assertEquals(20261101L, row.day)
         // 重入：不重复生成
         assertEquals(0, fixed.generateDueBills(now))

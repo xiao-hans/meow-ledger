@@ -6,15 +6,20 @@ import com.meow.ledger.shared.bills.TYPE_TRANSFER
 import com.meow.ledger.shared.bills.centsToYuan
 import com.meow.ledger.shared.bills.toCents
 import com.meow.ledger.shared.bills.BillsRepository
+import com.meow.ledger.shared.bills.SOURCE_AUTO
+import com.meow.ledger.shared.bills.SOURCE_AUTO_ACCESSIBILITY
+import com.meow.ledger.shared.bills.SOURCE_FIXED
+import com.meow.ledger.shared.bills.SOURCE_IMPORT
+import com.meow.ledger.shared.bills.SOURCE_INSTALLMENT
+import com.meow.ledger.shared.bills.SOURCE_OCR
+import com.meow.ledger.shared.bills.SOURCE_SAVE
+import com.meow.ledger.shared.bills.SOURCE_SCREENSHOT
 import com.meow.ledger.shared.db.Bill
 import com.meow.ledger.shared.db.MeowDatabase
 import com.meow.ledger.shared.network.SyncEngine
 import com.meow.ledger.shared.stats.todayAsDay
 import kotlinx.serialization.Serializable
 import kotlin.random.Random
-
-const val SOURCE_IMPORT = 4L
-const val SOURCE_OCR = 3L
 
 /** 一次导入的结果。 */
 data class ImportOutcome(
@@ -418,13 +423,16 @@ private fun typeText(type: Long): String = when (type) {
     else -> "支出"
 }
 
+/** 导出/记录里的来源文案，与 UI 详情的来源标签同一套语义（样本 getSourceStr()）。 */
 private fun sourceText(source: Long): String = when (source) {
-    1L -> "通知"
-    2L -> "截屏"
-    SOURCE_OCR -> "识别"
-    SOURCE_IMPORT -> "导入"
-    5L -> "周期"
-    else -> "手工"
+    SOURCE_AUTO, SOURCE_AUTO_ACCESSIBILITY -> "自动记账"
+    SOURCE_IMPORT -> "导入账单"
+    SOURCE_FIXED -> "定期记账"
+    SOURCE_SAVE -> "存钱账单"
+    SOURCE_SCREENSHOT -> "截屏记账"
+    SOURCE_OCR, 8L -> "OCR 识字记账"
+    SOURCE_INSTALLMENT, 10L -> "消费分期"
+    else -> "手动记账"
 }
 
 private fun dayText(day: Long): String {

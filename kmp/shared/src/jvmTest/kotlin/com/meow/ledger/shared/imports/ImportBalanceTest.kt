@@ -9,7 +9,7 @@ import com.meow.ledger.shared.manage.AccountRepository
 import com.meow.ledger.shared.manage.AssetRepository
 import com.meow.ledger.shared.manage.ExchangeRepository
 import com.meow.ledger.shared.manage.ImportRow
-import com.meow.ledger.shared.manage.SOURCE_IMPORT
+import com.meow.ledger.shared.bills.SOURCE_IMPORT
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

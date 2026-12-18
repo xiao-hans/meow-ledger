@@ -69,7 +69,7 @@ class FixedBillsSyncTest {
     }
 
     @Test
-    fun generatedBillEnqueuesBillsCreateWithSourceFive() {
+    fun generatedBillEnqueuesBillsCreateWithSourceFixed() {
         val (repo, db, _) = setup()
         repo.save("房租", 150000L, fixedType = FIXED_MONTHLY.toLong(), fixedDay = 1)
         val fb = repo.all().first()
@@ -79,7 +79,7 @@ class FixedBillsSyncTest {
         assertEquals(1, billRows.size)
         assertEquals("Bills/Create", billRows.single().path)
         val bill = com.meow.ledger.shared.bills.BillsRepository(db).get(0, "fixed-${fb.id}-20261101")!!
-        assertEquals(5L, bill.source)
+        assertEquals(3L, bill.source)
     }
 
     @Test

@@ -4,6 +4,7 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.meow.ledger.shared.db.MeowDatabase
 import com.meow.ledger.shared.bills.seedCategoriesIfEmpty
 import com.meow.ledger.shared.bills.TYPE_INCOME
+import com.meow.ledger.shared.bills.SOURCE_IMPORT
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

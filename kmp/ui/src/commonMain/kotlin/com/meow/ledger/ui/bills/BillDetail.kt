@@ -51,13 +51,19 @@ import com.meow.ledger.ui.theme.GlassChip
 import com.meow.ledger.ui.theme.LocalPalette
 import com.meow.ledger.ui.theme.glassCard
 
+/** bill.source 文案，对齐样本 Bill.getSourceStr() 的语义；未知值与样本 default 一样回退手动。 */
 private val SOURCE = mapOf(
     0L to "手动记账",
-    1L to "通知识别",
-    2L to "无障碍识别",
-    3L to "截屏 OCR",
-    4L to "账单导入",
-    5L to "周期账",
+    1L to "自动记账",
+    5L to "自动记账",
+    2L to "导入账单",
+    3L to "定期记账",
+    4L to "存钱账单",
+    6L to "截屏记账",
+    7L to "OCR 识字记账",
+    8L to "OCR 识字记账",
+    9L to "消费分期",
+    10L to "消费分期",
 )
 
 private fun typeName(type: Long) = when (type) {
@@ -176,7 +182,7 @@ fun BillDetail(
                 DetailRow("账本", bookName)
                 DetailRow("账户", assetName)
                 DetailRow("标签", tagNames.joinToString("、").ifBlank { "无" })
-                DetailRow("来源", SOURCE[bill.source] ?: "未知")
+                DetailRow("来源", SOURCE[bill.source] ?: "手动记账")
                 DetailRow("账单编号", shortId(bill.client_id))
             }
 

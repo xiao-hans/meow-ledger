@@ -117,7 +117,7 @@ class AutoCaptureInstrumentedTest {
         val parsed = parseRaw(candidate.text, candidate.source)
         assertNotNull(parsed)
         assertEquals(3_600L, parsed!!.money)
-        assertEquals(2L, billSourceOf(candidate.source)) // source=2 无障碍/截屏
+        assertEquals(5L, billSourceOf(candidate.source)) // source=5 无障碍自动记账
         val key = dedupKey(candidate.sourceApp, parsed.money, candidate.occurredAt, parsed.merchant)
         assertEquals(
             "同一 60 秒桶内应为同一去重键",
@@ -147,14 +147,14 @@ class AutoCaptureInstrumentedTest {
         assertNotNull(parsed)
         assertEquals(8_850L, parsed!!.money)
         assertEquals(TYPE_EXPENSE, parsed.type)
-        assertEquals(3L, billSourceOf(SOURCE_OCR))
+        assertEquals(7L, billSourceOf(SOURCE_OCR))
         assertNull("无金额文本不应解析出账单", parseRaw("欢迎使用", SOURCE_OCR))
 
         CaptureBridge.submitScreenCapture(raw, 6_000L)
         val candidates = CandidateQueue.drain()
         assertEquals(1, candidates.size)
         assertEquals(SOURCE_SCREENSHOT, candidates.first().source)
-        assertEquals(2L, billSourceOf(SOURCE_SCREENSHOT))
+        assertEquals(6L, billSourceOf(SOURCE_SCREENSHOT))
     }
 
     @Test

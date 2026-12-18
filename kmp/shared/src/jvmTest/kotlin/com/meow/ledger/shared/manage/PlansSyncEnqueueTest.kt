@@ -90,7 +90,8 @@ class PlansSyncEnqueueTest {
         fixture.repo.grantSavePlan(plan.id)
         val row = fixture.db.pending().last()
         assertEquals("SavePlan/UpdateSavePlanStatus", row.path)
-        assertEquals(plan.id, row.payloadObject().text("id"))
+        assertEquals(plan.id, row.payloadObject().text("planId"))
+        assertTrue("id" !in row.payloadObject())
         assertEquals("2", row.payloadObject().text("status"))
     }
 
@@ -339,5 +340,36 @@ class PlansSyncEnqueueTest {
         val row = fixture.db.pending().last { it.path == "ConsumptionInstallment/Delete" }
         assertEquals("false", row.payloadObject().text("isSaveBill"))
         assertTrue(fixture.db.billQueries.selectOne(0, "drop-bill").executeAsOneOrNull() == null)
+    }
+
+    /** 样本 SavePlan/UpdateSavePlanStatus 发 planId + status，不是 id。 */
+    @Test
+    fun grantSavePlanEnqueuesPlanIdAndStatus() {
+        val fixture = setup()
+        val plan = fixture.repo.addWish("旅行", 10000)
+        fixture.repo.grantSavePlan(plan.id)
+        val row = fixture.db.pending().single { it.path == "SavePlan/UpdateSavePlanStatus" }
+        val payload = row.payloadObject()
+        assertEquals(plan.id, payload.text("planId"))
+        assertEquals("2", payload.text("status"))
+        assertTrue("id" !in payload)
+    }
+
+    /** 存钱存入生成的转账账单 source=4（存钱账单），不是手工 0。 */
+    @Test
+    fun saveItemBillUsesSaveSource() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        MeowDatabase.Schema.create(driver)
+        val db = MeowDatabase(driver)
+        val assets = AssetRepository(db)
+        assets.ensureDefault()
+        val from = assets.save("转出账户", 1, 100000, id = 0)!!
+        val to = assets.save("存入账户", 1, 20000, id = 0)!!
+        val repo = PlanRepository(db)
+        val plan = repo.addWish("旅行", 10000)
+        val item = repo.addSaveItem(plan.id, 1500, fromAssetId = from.id, toAssetId = to.id)!!
+        val bill = com.meow.ledger.shared.bills.BillsRepository(db)
+            .get(LOCAL_MEMBER_ID, "save-item-${item.id}")!!
+        assertEquals(4L, bill.source)
     }
 }

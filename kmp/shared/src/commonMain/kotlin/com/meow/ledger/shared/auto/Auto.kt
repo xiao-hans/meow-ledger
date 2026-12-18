@@ -7,6 +7,12 @@ import com.meow.ledger.shared.bills.BillsRepository
 import com.meow.ledger.shared.bills.centsToYuan
 import com.meow.ledger.shared.bills.sampleTagIds
 import com.meow.ledger.shared.bills.toCents
+// bill.source 常量与事件来源字符串同名，用别名区分（样本枚举见 shared.bills.BillSource）。
+import com.meow.ledger.shared.bills.SOURCE_AUTO as BILL_SOURCE_AUTO
+import com.meow.ledger.shared.bills.SOURCE_AUTO_ACCESSIBILITY as BILL_SOURCE_ACCESSIBILITY
+import com.meow.ledger.shared.bills.SOURCE_MANUAL as BILL_SOURCE_MANUAL
+import com.meow.ledger.shared.bills.SOURCE_OCR as BILL_SOURCE_OCR
+import com.meow.ledger.shared.bills.SOURCE_SCREENSHOT as BILL_SOURCE_SCREENSHOT
 import com.meow.ledger.shared.db.Auto_event
 import com.meow.ledger.shared.db.Bill
 import com.meow.ledger.shared.db.MeowDatabase
@@ -26,12 +32,17 @@ const val SOURCE_OCR = "ocr"
 /** MediaProjection 截屏这一路；与相册选图的 SOURCE_OCR 分开记账，但同样只进待确认队列。 */
 const val SOURCE_SCREENSHOT = "screenshot"
 
-/** bill.source：0 手工 / 1 通知 / 2 截屏 / 3 OCR / 4 导入 / 5 周期。 */
+/**
+ * bill.source 映射，对齐样本 `Bill.getSourceStr()` 枚举：
+ * 通知=1、无障碍=5、截屏=6、OCR=7、其余=0（手动）。
+ * 常量定义见 `com.meow.ledger.shared.bills`；事件来源字符串标签见 [sourceLabel]。
+ */
 fun billSourceOf(source: String): Long = when (source) {
-    SOURCE_NOTIFICATION -> 1L
-    SOURCE_ACCESSIBILITY, SOURCE_SCREENSHOT -> 2L
-    SOURCE_OCR -> 3L
-    else -> 0L
+    SOURCE_NOTIFICATION -> BILL_SOURCE_AUTO
+    SOURCE_ACCESSIBILITY -> BILL_SOURCE_ACCESSIBILITY
+    SOURCE_SCREENSHOT -> BILL_SOURCE_SCREENSHOT
+    SOURCE_OCR -> BILL_SOURCE_OCR
+    else -> BILL_SOURCE_MANUAL
 }
 
 fun sourceLabel(source: String): String = when (source) {

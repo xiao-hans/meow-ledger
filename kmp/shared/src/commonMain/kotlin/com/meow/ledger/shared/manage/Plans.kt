@@ -2,6 +2,7 @@ package com.meow.ledger.shared.manage
 
 import com.meow.ledger.shared.auto.billDayOf
 import com.meow.ledger.shared.bills.BillsRepository
+import com.meow.ledger.shared.bills.SOURCE_SAVE
 import com.meow.ledger.shared.bills.billDeletePayload
 import com.meow.ledger.shared.bills.billImagesPayload
 import com.meow.ledger.shared.bills.TYPE_TRANSFER
@@ -534,7 +535,7 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         interest = 0,
         interest_reckon_type = 0,
         tag_ids = "",
-        source = 0,
+        source = SOURCE_SAVE,
         import_id = 0,
         repayment_day = 0,
         local_create_time = now,
@@ -558,14 +559,7 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         val old = savePlan(id) ?: return null
         val row = old.copy(status = SAVE_PLAN_DONE, update_time = currentTimeMillis())
         db.planQueries.upsertSavePlan(row)
-        enqueueWrite(
-            path = "SavePlan/UpdateSavePlanStatus",
-            payload = buildJsonObject {
-                put("id", JsonPrimitive(id))
-                put("status", JsonPrimitive("2"))
-            },
-            clientId = "save-plan-$id",
-        )
+        enqueueSavePlanStatus(id, 2)
         return row
     }
 
@@ -701,7 +695,7 @@ fun dayToMillis(day: Long): Long {
     val dom = day % 100
     if (mon !in 1..12 || dom !in 1..31) return 0L
     val adjustedYear = year - if (mon <= 2) 1 else 0
-    val era = if (adjustedYear >= 0) adjustedYear else adjustedYear - 399
+    val era = (if (adjustedYear >= 0) adjustedYear else adjustedYear - 399) / 400
     val yearOfEra = adjustedYear - era * 400
     val monthPrime = mon + if (mon > 2) -3 else 9
     val dayOfYear = (153 * monthPrime + 2) / 5 + dom - 1

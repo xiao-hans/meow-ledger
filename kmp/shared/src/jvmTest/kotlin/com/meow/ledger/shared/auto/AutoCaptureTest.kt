@@ -184,4 +184,18 @@ class AutoTicketTest {
         assertEquals(1, repo.imagesOf(event.id).size)
         assertEquals("/tmp/tickets/store.jpg", repo.imagesOf(event.id).single().path)
     }
+
+    /** bill.source 对齐样本 Bill.getSourceStr()：通知=1、无障碍=5、截屏=6、OCR=7、其余=0。 */
+    @Test
+    fun billSourceMatchesSampleEnum() {
+        assertEquals(1L, billSourceOf("notification"))
+        assertEquals(5L, billSourceOf("accessibility"))
+        assertEquals(6L, billSourceOf("screenshot"))
+        assertEquals(7L, billSourceOf("ocr"))
+        assertEquals(0L, billSourceOf("unknown"))
+        assertEquals(1L, billSourceOf(SOURCE_NOTIFICATION))
+        assertEquals(5L, billSourceOf(SOURCE_ACCESSIBILITY))
+        assertEquals(6L, billSourceOf(SOURCE_SCREENSHOT))
+        assertEquals(7L, billSourceOf(SOURCE_OCR))
+    }
 }

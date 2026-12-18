@@ -18,6 +18,22 @@ const val TYPE_EXPENSE = 1L
 const val TYPE_INCOME = 2L
 const val TYPE_TRANSFER = 3L
 
+/**
+ * bill.source 的唯一口径，对齐样本 `Bill.getSourceStr()`
+ * （`jadx_out/sources/com/android/miaoa/achai/entity/bill/Bill.java:349`）。
+ * KMP 旧自创枚举 0手工/1通知/2截屏/3OCR/4导入/5周期 已废弃，
+ * 老库数据由 `migrations/7.sqm` 重写为新编码。
+ */
+const val SOURCE_MANUAL = 0L              // 手动记账（样本 default）
+const val SOURCE_AUTO = 1L                // 自动记账：通知
+const val SOURCE_IMPORT = 2L              // 导入账单
+const val SOURCE_FIXED = 3L               // 周期账（定时记账）
+const val SOURCE_SAVE = 4L                // 存钱账单
+const val SOURCE_AUTO_ACCESSIBILITY = 5L  // 自动记账：无障碍（样本与 1 同文案）
+const val SOURCE_SCREENSHOT = 6L          // 截屏记账
+const val SOURCE_OCR = 7L                 // 识图记账（样本 8 同义）
+const val SOURCE_INSTALLMENT = 9L         // 消费分期（样本 10 同义）
+
 /** 一个月的收支汇总，金额全部整数分。 */
 data class MonthSummary(
     val expense: Long,

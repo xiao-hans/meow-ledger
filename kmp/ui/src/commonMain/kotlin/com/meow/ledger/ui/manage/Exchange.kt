@@ -43,8 +43,8 @@ import com.meow.ledger.shared.manage.ImportPlatform
 import com.meow.ledger.shared.manage.ImportStep
 import com.meow.ledger.shared.manage.ImportWizard
 import com.meow.ledger.shared.manage.TagRepository
-import com.meow.ledger.shared.manage.SOURCE_IMPORT
-import com.meow.ledger.shared.manage.SOURCE_OCR
+import com.meow.ledger.shared.bills.SOURCE_IMPORT
+import com.meow.ledger.shared.bills.SOURCE_OCR
 import com.meow.ledger.shared.bills.TYPE_EXPENSE
 import com.meow.ledger.shared.bills.TYPE_INCOME
 import com.meow.ledger.shared.bills.TYPE_TRANSFER
