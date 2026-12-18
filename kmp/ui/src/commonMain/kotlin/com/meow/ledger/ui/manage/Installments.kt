@@ -34,7 +34,10 @@ import com.meow.ledger.shared.bills.centsToYuan
 import com.meow.ledger.shared.bills.toCents
 import com.meow.ledger.shared.db.Installment_item
 import com.meow.ledger.shared.manage.DEFAULT_BOOK_ID
+import com.meow.ledger.shared.manage.INSTALLMENT_ACTIVE
 import com.meow.ledger.shared.manage.INSTALLMENT_FINISHED
+import com.meow.ledger.shared.manage.INSTALLMENT_PAID_OFF
+import com.meow.ledger.shared.manage.INSTALLMENT_TERMINATED
 import com.meow.ledger.shared.manage.PlanRepository
 import com.meow.ledger.shared.manage.dayToMillis
 import com.meow.ledger.shared.stats.validStatsDay
@@ -68,7 +71,7 @@ internal fun InstallmentList(repo: PlanRepository, onOpen: (String) -> Unit, onB
                                 color = palette.textSecondary, fontSize = 12.sp,
                             )
                         }
-                        StatusChip(if (plan.status >= INSTALLMENT_FINISHED) "已结清" else "进行中")
+                        StatusChip(installmentStatusText(plan.status))
                     }
                     Spacer(Modifier.height(8.dp))
                     ProgressBar(done.toFloat() / total)
@@ -92,6 +95,7 @@ internal fun InstallmentEdit(repo: PlanRepository, onBack: () -> Unit) {
     var tagIds by rememberSaveable { mutableStateOf("") }
     var startDay by rememberSaveable { mutableStateOf("") }
     var notInBudget by rememberSaveable { mutableStateOf(false) }
+    var generateExecutedBill by rememberSaveable { mutableStateOf(false) }
     var deductionAssetId by rememberSaveable { mutableStateOf(0L) }
     var bookId by rememberSaveable { mutableStateOf(0L) }
     var memberCateId by rememberSaveable { mutableStateOf(0L) }
@@ -169,6 +173,21 @@ internal fun InstallmentEdit(repo: PlanRepository, onBack: () -> Unit) {
                 )
                 Text("不计入预算", color = palette.textPrimary, fontSize = 13.sp)
             }
+            Row(
+                Modifier.fillMaxWidth().clickable { generateExecutedBill = !generateExecutedBill },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = generateExecutedBill,
+                    onCheckedChange = { generateExecutedBill = it },
+                    colors = CheckboxDefaults.colors(checkedColor = palette.brand),
+                )
+                Text("同时生成已执行账单", color = palette.textPrimary, fontSize = 13.sp)
+            }
+            Text(
+                "开始日期留空即从今天算起；各期到期日为每月同一日，小月取月末，之后仍按原日推进。",
+                color = palette.textSecondary, fontSize = 12.sp,
+            )
             if (error.isNotEmpty()) Text(error, color = palette.danger, fontSize = 12.sp)
         }
         Box(Modifier.padding(16.dp)) {
@@ -194,6 +213,7 @@ internal fun InstallmentEdit(repo: PlanRepository, onBack: () -> Unit) {
                             tagIds = tagIds,
                             startDate = if (day == 0L) 0L else dayToMillis(day),
                             notInBudget = notInBudget,
+                            generateExecutedBill = generateExecutedBill,
                         )
                         onBack()
                     }
@@ -256,6 +276,7 @@ internal fun InstallmentDetail(
     val tags = remember(version) { repo.tags(plan.book_id) }
     val categories = remember(version) { repo.categories(1L, plan.book_id) }
     var deleteDialog by remember { mutableStateOf(false) }
+    var generatedMessage by remember { mutableStateOf("") }
 
     val bookName = books.firstOrNull { it.id == plan.book_id }?.name ?: plan.book_id.toString()
     val categoryName = categories.firstOrNull { it.id == plan.member_cate_id }?.title ?: plan.member_cate_id.toString()
@@ -274,30 +295,55 @@ internal fun InstallmentDetail(
                 Text(plan.name, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "剩余 ${(plan.total_count - plan.executed_count).coerceAtLeast(0)} 期 / 共 ${plan.total_count} 期",
+                    "已执行 ${plan.executed_count}/${plan.total_count} 期 · 剩余 ${(plan.total_count - plan.executed_count).coerceAtLeast(0)} 期",
                     color = palette.textPrimary, fontSize = 13.sp,
                 )
                 Text("总额 ${centsToYuan(plan.money)} 元 · 利息 ${centsToYuan(plan.interest)} 元", color = palette.textPrimary, fontSize = 14.sp)
                 Text("剩余本金 ${centsToYuan(plan.remaining_money)} 元 · 剩余利息 ${centsToYuan(plan.remaining_interest)} 元", color = palette.textSecondary, fontSize = 12.sp)
+                Text(
+                    "下一到期日 ${if (plan.next_execute_date > 0) isoDayText(plan.next_execute_date) else "—"} · 状态 ${installmentStatusText(plan.status)}",
+                    color = palette.textSecondary, fontSize = 12.sp,
+                )
                 Text("账本 $bookName · 分类 $categoryName", color = palette.textSecondary, fontSize = 12.sp)
                 if (plan.desc.isNotEmpty()) Text(plan.desc, color = palette.textSecondary, fontSize = 12.sp)
                 if (tagNames.isNotEmpty()) Text("标签 ${tagNames.joinToString("、")}", color = palette.textSecondary, fontSize = 12.sp)
                 if (plan.not_in_budget == 1L) Text("不计入预算", color = palette.textSecondary, fontSize = 12.sp)
             }
             if (items.isEmpty()) {
-                Empty("暂无每期明细", "提前结清可以一次性处理剩余期数", "提前结清") {
-                    onOpen("installment-settle:$id")
+                if (plan.status == INSTALLMENT_ACTIVE) {
+                    Empty("暂无每期明细", "提前结清可以一次性处理剩余期数", "提前结清") {
+                        onOpen("installment-settle:$id")
+                    }
+                } else {
+                    Empty("暂无每期明细", "该分期已结束，没有待还期数", "返回列表", onBack)
                 }
             }
             items.forEach { PeriodRow(it) }
         }
-        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f)) {
-                ActionButton("提前结清", plan.status < INSTALLMENT_FINISHED) {
-                    onOpen("installment-settle:$id")
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (generatedMessage.isNotEmpty()) {
+                Text(generatedMessage, color = palette.textSecondary, fontSize = 12.sp)
+            }
+            if (plan.status == INSTALLMENT_ACTIVE) {
+                Box(Modifier.fillMaxWidth()) {
+                    ActionButton("补齐到期账单", true) {
+                        val created = repo.generateDueInstallments()
+                        if (created > 0) onLedgerChanged()
+                        generatedMessage = if (created > 0) "已补生成 $created 张到期账单" else "没有需要补出的到期账单"
+                        version++
+                    }
                 }
             }
-            Box(Modifier.weight(1f)) { ActionButton("删除分期", true) { deleteDialog = true } }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (plan.status == INSTALLMENT_ACTIVE) {
+                    Box(Modifier.weight(1f)) {
+                        ActionButton("提前结清", true) {
+                            onOpen("installment-settle:$id")
+                        }
+                    }
+                }
+                Box(Modifier.weight(1f)) { ActionButton("删除分期", true) { deleteDialog = true } }
+            }
         }
     }
 
@@ -335,11 +381,26 @@ internal fun PeriodRow(item: Installment_item) {
         }
         Column(horizontalAlignment = Alignment.End) {
             Text("${centsToYuan(item.money)} 元", color = palette.textPrimary, fontSize = 14.sp)
-            if (item.interest > 0) Text("利息 ${centsToYuan(item.interest)} 元", color = palette.textSecondary, fontSize = 12.sp)
+            Text("利息 ${centsToYuan(item.interest)} 元", color = palette.textSecondary, fontSize = 12.sp)
         }
         Spacer(Modifier.width(10.dp))
-        StatusChip(if (item.status == 1L) "已还" else "待还")
+        StatusChip(
+            when (item.status) {
+                1L -> "已还"
+                2L -> "提前还款"
+                else -> "未还"
+            },
+        )
     }
+}
+
+/** 分期状态文案：进行中 / 已结清（全部到期）/ 已提前结清 / 已终止。 */
+private fun installmentStatusText(status: Long): String = when (status) {
+    INSTALLMENT_ACTIVE -> "进行中"
+    INSTALLMENT_FINISHED -> "已结清"
+    INSTALLMENT_PAID_OFF -> "已提前结清"
+    INSTALLMENT_TERMINATED -> "已终止"
+    else -> "状态未知"
 }
 
 /** yyyy-MM-dd 文本；只在有真实执行日时调用。 */

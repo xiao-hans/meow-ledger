@@ -100,6 +100,11 @@ internal fun InstallmentSettle(
             }
             if (sameAccount) {
                 Text("出账账户不能与入账账户相同", color = palette.danger, fontSize = 12.sp)
+            } else {
+                Text(
+                    "换用其它账户出账时，会额外生成一笔结清转账流水，从转出账户划入扣款账户。",
+                    color = palette.textSecondary, fontSize = 12.sp,
+                )
             }
             Field("备注", desc, { desc = it }, "${plan.name}_提前结清")
             Text("结清总额 ${centsToYuan(settleTotal)} 元", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
