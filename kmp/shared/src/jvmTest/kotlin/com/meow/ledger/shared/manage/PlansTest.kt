@@ -129,7 +129,7 @@ class PlansTest {
         )
         db.assetQueries.upsert(asset(2, 70000))
         db.assetQueries.upsert(asset(3, 90000))
-        val plan = repo.createInstallment("手机分期", 50000, count = 2, deductionAssetId = 2)
+        val plan = repo.createInstallment("手机分期", 50000, count = 2, deductionAssetId = 2, startDate = dayToMillis(20300101))
         val before = db.billQueries.selectAll().executeAsList().size
         val done = repo.payOff(plan.id, fromAssetId = 3, remainingInterest = 0)!!
         assertEquals(0L, done.remaining_money)
@@ -151,7 +151,7 @@ class PlansTest {
         MeowDatabase.Schema.create(driver)
         val db = MeowDatabase(driver)
         val repo = PlanRepository(db)
-        val plan = repo.createInstallment("手机分期", 50000, count = 2, deductionAssetId = 2)
+        val plan = repo.createInstallment("手机分期", 50000, count = 2, deductionAssetId = 2, startDate = dayToMillis(20300101))
         val before = db.billQueries.selectAll().executeAsList().size
         repo.payOff(plan.id)
         assertEquals(before, db.billQueries.selectAll().executeAsList().size)

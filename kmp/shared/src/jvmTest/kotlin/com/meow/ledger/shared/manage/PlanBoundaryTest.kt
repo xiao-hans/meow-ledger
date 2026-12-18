@@ -116,7 +116,7 @@ class PlanBoundaryTest {
     fun installmentSplitsEvenlyAndInterestFollows() {
         val repo = repo()
         // 100 分 / 3 期不整除，余数 1 分并入第 1 期。
-        val plan = repo.createInstallment("手机", 100, count = 3, interest = 30)
+        val plan = repo.createInstallment("手机", 100, count = 3, interest = 30, startDate = dayToMillis(20300101))
         val items = repo.installmentItems(plan.id).sortedBy { it.num }
         assertEquals(listOf(1L, 2L, 3L), items.map { it.num })
         assertEquals(listOf(34L, 33L, 33L), items.map { it.money })
@@ -128,14 +128,14 @@ class PlanBoundaryTest {
     @Test
     fun payOffSetsExecutedCountAndClearsRemainder() {
         val repo = repo()
-        val plan = repo.createInstallment("电脑", 12_000, count = 6, interest = 60)
+        val plan = repo.createInstallment("电脑", 12_000, count = 6, interest = 60, startDate = dayToMillis(20300101))
         val done = repo.payOff(plan.id)!!
         assertEquals(INSTALLMENT_PAID_OFF, done.status)
         assertEquals(0L, done.remaining_money)
         assertEquals(0L, done.remaining_interest)
         assertEquals(6L, done.executed_count)
         assertNull(repo.payOff("missing"))
-        assertTrue(repo.installmentItems(plan.id).all { it.status == 1L })
+        assertTrue(repo.installmentItems(plan.id).all { it.status == 2L })
     }
 
     @Test
@@ -151,7 +151,7 @@ class PlanBoundaryTest {
     @Test
     fun principalRemainderAlwaysGoesToFirstPeriod() {
         val repo = repo()
-        val plan = repo.createInstallment("手机", 100, count = 3)
+        val plan = repo.createInstallment("手机", 100, count = 3, startDate = dayToMillis(20300101))
         assertEquals(listOf(34L, 33L, 33L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.money })
         assertEquals(100L, plan.remaining_money)
     }
@@ -159,8 +159,8 @@ class PlanBoundaryTest {
     @Test
     fun remainderGoesToTheFirstPeriod() {
         val repo = repo()
-        val first = repo.createInstallment("手机", 100, count = 3, remainderProcessType = 1)
-        val base = repo.createInstallment("手机", 100, count = 3, remainderProcessType = 0)
+        val first = repo.createInstallment("手机", 100, count = 3, remainderProcessType = 1, startDate = dayToMillis(20300101))
+        val base = repo.createInstallment("手机", 100, count = 3, remainderProcessType = 0, startDate = dayToMillis(20300101))
         assertEquals(listOf(34L, 33L, 33L), repo.installmentItems(first.id).sortedBy { it.num }.map { it.money })
         assertEquals(100L, first.remaining_money)
         assertEquals(
@@ -192,7 +192,7 @@ class PlanBoundaryTest {
     @Test
     fun interestAllInFirstPeriod() {
         val repo = repo()
-        val plan = repo.createInstallment("手机", 100, count = 3, interest = 30, interestType = 1)
+        val plan = repo.createInstallment("手机", 100, count = 3, interest = 30, interestType = 1, startDate = dayToMillis(20300101))
         assertEquals(listOf(30L, 0L, 0L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.interest })
         assertEquals(30L, plan.remaining_interest)
     }
@@ -207,7 +207,7 @@ class PlanBoundaryTest {
     @Test
     fun interestIsSpreadByDefault() {
         val repo = repo()
-        val plan = repo.createInstallment("手机", 100, count = 3, interest = 30)
+        val plan = repo.createInstallment("手机", 100, count = 3, interest = 30, startDate = dayToMillis(20300101))
         assertEquals(listOf(10L, 10L, 10L), repo.installmentItems(plan.id).sortedBy { it.num }.map { it.interest })
         assertEquals(30L, plan.remaining_interest)
     }
@@ -217,15 +217,15 @@ class PlanBoundaryTest {
         val repo = repo()
         val plan = repo.createInstallment(
             "装修", 100000, bookId = 2, memberCateId = 3, notInBudget = true,
-            desc = " 装修 ", tagIds = " 1,2 ", startDate = 1735660800000,
+            desc = " 装修 ", tagIds = " 1,2 ", startDate = dayToMillis(20300101),
         )
         assertEquals(2L, plan.book_id)
         assertEquals(3L, plan.member_cate_id)
         assertEquals(1L, plan.not_in_budget)
         assertEquals("装修", plan.desc)
         assertEquals("1,2", plan.tag_ids)
-        assertEquals(1735660800000L, plan.start_date)
-        assertEquals(1735660800000L, plan.next_execute_date)
+        assertEquals(dayToMillis(20300101), plan.start_date)
+        assertEquals(dayToMillis(20300101), plan.next_execute_date)
     }
 
     @Test

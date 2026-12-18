@@ -57,6 +57,8 @@ class MeowApp : Application() {
         com.meow.ledger.platform.CaptureBridge.start(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default))
         // 补齐错过的周期账账期（source=3 周期账，幂等），再重排提醒与小组件。
         com.meow.ledger.shared.manage.FixedBillRepository(AppGraph.database, AppGraph.sync).generateDueBills()
+        // 分期的每月到期账单同样在启动时补齐（复用进程级 database/sync，幂等且本地优先）。
+        com.meow.ledger.shared.manage.PlanRepository(AppGraph.database, AppGraph.sync).generateDueInstallments()
         // 周期提醒随进程启动重排，桌面小组件同步今日收支。
         com.meow.ledger.platform.RemindScheduler.scheduleAll(this)
         com.meow.ledger.platform.AppWidgetReceiver.refresh(this)

@@ -34,7 +34,7 @@ import com.meow.ledger.shared.bills.centsToYuan
 import com.meow.ledger.shared.bills.toCents
 import com.meow.ledger.shared.db.Installment_item
 import com.meow.ledger.shared.manage.DEFAULT_BOOK_ID
-import com.meow.ledger.shared.manage.INSTALLMENT_PAID_OFF
+import com.meow.ledger.shared.manage.INSTALLMENT_FINISHED
 import com.meow.ledger.shared.manage.PlanRepository
 import com.meow.ledger.shared.manage.dayToMillis
 import com.meow.ledger.shared.stats.validStatsDay
@@ -68,7 +68,7 @@ internal fun InstallmentList(repo: PlanRepository, onOpen: (String) -> Unit, onB
                                 color = palette.textSecondary, fontSize = 12.sp,
                             )
                         }
-                        StatusChip(if (plan.status == INSTALLMENT_PAID_OFF) "已结清" else "进行中")
+                        StatusChip(if (plan.status >= INSTALLMENT_FINISHED) "已结清" else "进行中")
                     }
                     Spacer(Modifier.height(8.dp))
                     ProgressBar(done.toFloat() / total)
@@ -293,7 +293,7 @@ internal fun InstallmentDetail(
         }
         Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.weight(1f)) {
-                ActionButton("提前结清", plan.status != INSTALLMENT_PAID_OFF) {
+                ActionButton("提前结清", plan.status < INSTALLMENT_FINISHED) {
                     onOpen("installment-settle:$id")
                 }
             }

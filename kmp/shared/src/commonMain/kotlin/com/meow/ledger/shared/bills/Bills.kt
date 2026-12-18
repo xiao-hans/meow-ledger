@@ -33,6 +33,7 @@ const val SOURCE_AUTO_ACCESSIBILITY = 5L  // 自动记账：无障碍（样本�
 const val SOURCE_SCREENSHOT = 6L          // 截屏记账
 const val SOURCE_OCR = 7L                 // 识图记账（样本 8 同义）
 const val SOURCE_INSTALLMENT = 9L         // 消费分期（样本 10 同义）
+const val SOURCE_INSTALLMENT_PAID_OFF = 10L // 分期提前结清流水（样本 Bill.isInstallmentBill() 覆盖 9..10）
 
 /** 一个月的收支汇总，金额全部整数分。 */
 data class MonthSummary(

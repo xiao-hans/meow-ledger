@@ -2,7 +2,10 @@ package com.meow.ledger.shared.manage
 
 import com.meow.ledger.shared.auto.billDayOf
 import com.meow.ledger.shared.bills.BillsRepository
+import com.meow.ledger.shared.bills.SOURCE_INSTALLMENT
+import com.meow.ledger.shared.bills.SOURCE_INSTALLMENT_PAID_OFF
 import com.meow.ledger.shared.bills.SOURCE_SAVE
+import com.meow.ledger.shared.bills.TYPE_EXPENSE
 import com.meow.ledger.shared.bills.billDeletePayload
 import com.meow.ledger.shared.bills.billImagesPayload
 import com.meow.ledger.shared.bills.TYPE_TRANSFER
@@ -26,9 +29,14 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlin.random.Random
 
-/** 分期未结清 / 已还清。 */
+/** 分期状态，对齐样本 ConsumptionInstallmentPlan.status。 */
 const val INSTALLMENT_ACTIVE = 1L
-const val INSTALLMENT_PAID_OFF = 2L
+/** 全部期数到期完成。 */
+const val INSTALLMENT_FINISHED = 2L
+/** 提前结清。 */
+const val INSTALLMENT_PAID_OFF = 3L
+/** 终止（保留契约常量，UI 不暴露入口）。 */
+const val INSTALLMENT_TERMINATED = 4L
 
 /** 存钱计划进行中。 */
 const val SAVE_PLAN_ACTIVE = 1L
@@ -154,12 +162,35 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         tagIds: String = "",
         startDate: Long = 0,
         notInBudget: Boolean = false,
+        /** 样本的「同时生成已执行账单」勾选值，真实透传，不再固定 false。 */
+        generateExecutedBill: Boolean = false,
     ): Installment_plan {
         val now = currentTimeMillis()
         val periods = count.coerceIn(1, 360)
         val interestWay = interestType.coerceIn(0L, 2L)
         val remainderWay = remainderProcessType.coerceIn(0L, 6L)
         val planStart = if (startDate > 0) startDate else now
+        val (firstPrincipal, basePrincipal) = principalSplit(money, periods)
+        val interests = interestSplit(interest, periods, interestWay, remainderWay)
+        val schedule = installmentSchedule(planStart, periods.toLong())
+        val todayEnd = dayToMillis(com.meow.ledger.shared.stats.todayAsDay()) + 86_400_000L - 1L
+        val items = List(periods) { index ->
+            val execute = schedule[index]
+            Installment_item(
+                id = "${newId("i")}_${index + 1}",
+                plan_id = "",
+                num = (index + 1).toLong(),
+                money = if (index == 0) firstPrincipal else basePrincipal,
+                interest = interests[index],
+                status = if (execute <= todayEnd) 1L else 0L,
+                execute_date = execute,
+            )
+        }
+        val executed = items.filter { it.status == 1L }
+        val doneCount = executed.size.toLong()
+        val remainingMoney = money - executed.sumOf { it.money }
+        val remainingInterest = interest - executed.sumOf { it.interest }
+        val nextExecute = items.firstOrNull { it.status == 0L }?.execute_date ?: 0L
         val row = Installment_plan(
             id = newId("i"),
             member_id = LOCAL_MEMBER_ID,
@@ -168,45 +199,124 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
             start_date = planStart,
             money = money,
             total_count = periods.toLong(),
-            executed_count = 0,
+            executed_count = doneCount,
             interest = interest,
             interest_type = interestWay,
             remainder_process_type = remainderWay,
-            remaining_money = money,
-            remaining_interest = interest,
-            next_execute_date = planStart,
+            remaining_money = remainingMoney,
+            remaining_interest = remainingInterest,
+            next_execute_date = nextExecute,
             book_id = bookId,
             member_cate_id = memberCateId,
             not_in_budget = if (notInBudget) 1 else 0,
             desc = desc.trim(),
             images = "",
             tag_ids = tagIds.trim(),
-            status = INSTALLMENT_ACTIVE,
+            status = if (doneCount == periods.toLong()) INSTALLMENT_FINISHED else INSTALLMENT_ACTIVE,
             create_time = now,
             update_time = now,
         )
-        var items: List<Installment_item> = emptyList()
+        val storedItems = items.map { it.copy(plan_id = row.id) }
         db.transaction {
             db.planQueries.upsert(row)
-            val (firstPrincipal, basePrincipal) = principalSplit(money, periods)
-            val interests = interestSplit(interest, periods, interestWay, remainderWay)
-            items = List(periods) { index ->
-                Installment_item(
-                    id = "${row.id}_${index + 1}",
-                    plan_id = row.id,
-                    num = (index + 1).toLong(),
-                    money = if (index == 0) firstPrincipal else basePrincipal,
-                    interest = interests[index],
-                    status = 0,
-                    execute_date = 0,
-                ).also { db.planQueries.upsertInstallmentItem(it) }
-            }
+            storedItems.forEach { db.planQueries.upsertInstallmentItem(it) }
         }
-        enqueueCreateInstallment(row, items)
+        enqueueCreateInstallment(row, storedItems, generateExecutedBill)
         return row
     }
 
-    /** 还清：状态改为已结清，剩余金额与利息归零，所有期数标成已还。 */
+    /**
+     * 补齐已到期的分期账单：每月一期，到期日 <= [nowMillis] 当日就出一张支出账单。
+     * client_id 固定为 inst-<planId>-<num>，重复调用不会重复出账；只处理进行中的计划。
+     * 返回本次新生成的账单条数。
+     */
+    fun generateDueInstallments(nowMillis: Long = currentTimeMillis()): Int {
+        var created = 0
+        installments().filter { it.status == INSTALLMENT_ACTIVE }.forEach { seed ->
+            while (true) {
+                val plan = installment(seed.id) ?: break
+                if (plan.status != INSTALLMENT_ACTIVE) break
+                val item = installmentItems(plan.id).firstOrNull {
+                    it.status == 0L && it.execute_date > 0L && it.execute_date <= nowMillis
+                } ?: break
+                val clientId = "inst-${plan.id}-${item.num}"
+                val already = db.billQueries.selectOne(LOCAL_MEMBER_ID, clientId).executeAsOneOrNull()
+                    ?: db.billQueries.selectAll().executeAsList().firstOrNull {
+                        it.installment_plan_id == plan.id && it.installment_num == item.num
+                    }
+                if (already != null) {
+                    // 历史账单已存在：只补齐期标记，绝不重复出账。
+                    db.transaction { db.planQueries.upsertInstallmentItem(item.copy(status = 1L)) }
+                    continue
+                }
+                BillsRepository(db, sync).saveWithBalance(
+                    installmentDueBill(plan, item, clientId, nowMillis),
+                )
+                db.transaction {
+                    db.planQueries.upsertInstallmentItem(item.copy(status = 1L))
+                    val current = installment(plan.id) ?: error("分期计划刚刚被删除")
+                    val executed = current.executed_count + 1L
+                    val allDone = executed >= current.total_count
+                    val next = installmentItems(plan.id)
+                        .filter { it.status == 0L }
+                        .minByOrNull { it.execute_date }?.execute_date ?: 0L
+                    db.planQueries.upsert(
+                        current.copy(
+                            executed_count = executed,
+                            remaining_money = (current.remaining_money - item.money).coerceAtLeast(0L),
+                            remaining_interest = (current.remaining_interest - item.interest).coerceAtLeast(0L),
+                            next_execute_date = next,
+                            status = if (allDone) INSTALLMENT_FINISHED else current.status,
+                            update_time = nowMillis,
+                        ),
+                    )
+                }
+                created++
+            }
+        }
+        return created
+    }
+
+    /** 到期期账单：支出、source=9，金额/利息与期记录一致，账户余额走统一入口。 */
+    private fun installmentDueBill(
+        plan: Installment_plan,
+        item: Installment_item,
+        clientId: String,
+        now: Long,
+    ): com.meow.ledger.shared.db.Bill = com.meow.ledger.shared.db.Bill(
+        member_id = LOCAL_MEMBER_ID,
+        client_id = clientId,
+        money = item.money,
+        refund_money = 0,
+        type = TYPE_EXPENSE,
+        exchange = 0,
+        book_id = plan.book_id,
+        member_cate_id = plan.member_cate_id,
+        currency = "CNY",
+        day = billDayOf(item.execute_date),
+        desc = "分期：${plan.name} 第${item.num}期",
+        not_in_budget = plan.not_in_budget,
+        images = "",
+        update_date = now,
+        create_date = now,
+        status = 0,
+        to_assets_id = 0,
+        from_assets_id = plan.deduction_asset_id,
+        interest = item.interest,
+        interest_reckon_type = 0,
+        tag_ids = plan.tag_ids,
+        source = SOURCE_INSTALLMENT,
+        import_id = 0,
+        repayment_day = 0,
+        local_create_time = now,
+        local_update_time = now,
+        installment_plan_id = plan.id,
+        installment_num = item.num,
+        installment_money = item.money,
+        installment_interest = item.interest,
+    )
+
+    /** 还清：状态改为提前结清，未到期期数标记样本 status=2，剩余金额与利息归零。 */
     fun payOff(
         id: String,
         fromAssetId: Long = 0,
@@ -228,8 +338,8 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         db.transaction {
             db.planQueries.upsert(row)
             installmentItems(id).forEach { item ->
-                // 只写尚未结清的期数；历史已结清期数保留原执行日，不回填成结清日。
-                if (item.status != 1L) db.planQueries.upsertInstallmentItem(item.copy(status = 1L, execute_date = now))
+                // 样本提前还款期 status=2；历史已到期期保留 status=1 与原执行日。
+                if (item.status != 1L) db.planQueries.upsertInstallmentItem(item.copy(status = 2L, execute_date = now))
             }
         }
         enqueueWrite(
@@ -266,6 +376,7 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
                                 type = TYPE_TRANSFER,
                                 from = settleAsset,
                                 to = old.deduction_asset_id,
+                                source = SOURCE_INSTALLMENT_PAID_OFF,
                                 desc = desc.ifBlank { "${old.name}_提前结清" },
                                 bookId = old.book_id,
                                 clientId = "settle-$id",
@@ -288,6 +399,7 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         desc: String,
         bookId: Long = DEFAULT_BOOK_ID,
         clientId: String = "payoff-$planId-${Random.nextLong()}",
+        source: Long = 0L,
     ): com.meow.ledger.shared.db.Bill {
         val now = currentTimeMillis()
         return com.meow.ledger.shared.db.Bill(
@@ -312,7 +424,7 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
             interest = 0,
             interest_reckon_type = 0,
             tag_ids = "",
-            source = 0,
+            source = source,
             import_id = 0,
             repayment_day = 0,
             local_create_time = now,
@@ -680,7 +792,11 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         )
     }
 
-    private fun enqueueCreateInstallment(row: Installment_plan, items: List<Installment_item>) {
+    private fun enqueueCreateInstallment(
+        row: Installment_plan,
+        items: List<Installment_item>,
+        generateExecutedBill: Boolean = false,
+    ) {
         enqueueWrite(
             path = "ConsumptionInstallment/Create",
             payload = buildJsonObject {
@@ -688,20 +804,20 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
                 put("currency", JsonPrimitive("CNY"))
                 put("deductionAccountId", JsonPrimitive(row.deduction_asset_id.toString()))
                 put("desc", JsonPrimitive(row.desc))
-                put("executedCount", JsonPrimitive("0"))
+                put("executedCount", JsonPrimitive(row.executed_count.toString()))
                 put("images", billImagesPayload(row.images))
                 put("interest", JsonPrimitive(centsToYuan(row.interest)))
                 put("interestType", JsonPrimitive(row.interest_type.toString()))
-                put("isGenerateExecutedBill", JsonPrimitive(boolText(false)))
+                put("isGenerateExecutedBill", JsonPrimitive(boolText(generateExecutedBill)))
                 putJsonArray("items") {
                     items.forEach { item ->
                         add(buildJsonObject {
                             put("num", JsonPrimitive(item.num.toString()))
                             put("money", JsonPrimitive(centsToYuan(item.money)))
                             put("interest", JsonPrimitive(centsToYuan(item.interest)))
-                            put("isExecuted", JsonPrimitive(boolText(false)))
-                            // InstallmentItemReq 有该字段，Create 阶段必然未执行，空串即样本语义。
-                            put("executedDate", JsonPrimitive(""))
+                            put("isExecuted", JsonPrimitive(boolText(item.status == 1L)))
+                            // 未执行期的到期日不是执行日，只有已执行期才带 executedDate。
+                            put("executedDate", JsonPrimitive(if (item.status == 1L) installmentExecutedDate(item.execute_date) else ""))
                         })
                     }
                 }

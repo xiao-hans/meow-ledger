@@ -221,6 +221,8 @@ class PlansSyncEnqueueTest {
             memberCateId = 9,
             desc = "分期",
             notInBudget = true,
+            startDate = dayToMillis(20300101),
+            generateExecutedBill = true,
         )
         val row = fixture.db.pending().single()
         assertEquals("ConsumptionInstallment/Create", row.path)
@@ -234,7 +236,8 @@ class PlansSyncEnqueueTest {
         assertEquals("0", payload.text("executedCount"))
         assertEquals("0.31", payload.text("interest"))
         assertEquals("0", payload.text("interestType"))
-        assertEquals("false", payload.text("isGenerateExecutedBill"))
+        assertEquals("true", payload.text("isGenerateExecutedBill"))
+        assertEquals("2030-01-01 00:00:00", payload.text("startDate"))
         assertEquals("9", payload.text("memberCateId"))
         assertEquals("100", payload.text("money"))
         assertEquals("手机", payload.text("name"))
@@ -255,7 +258,7 @@ class PlansSyncEnqueueTest {
     @Test
     fun payOffEnqueuesMisspelledFormFundAccountId() {
         val fixture = setup()
-        val plan = fixture.repo.createInstallment("手机", 10000, count = 3, interest = 31, deductionAssetId = 7)
+        val plan = fixture.repo.createInstallment("手机", 10000, count = 3, interest = 31, deductionAssetId = 7, startDate = dayToMillis(20300101))
         fixture.repo.payOff(plan.id)
         val row = fixture.db.pending().last()
         assertEquals("ConsumptionInstallment/PayOff", row.path)
@@ -296,19 +299,19 @@ class PlansSyncEnqueueTest {
     @Test
     fun payOffMarksEveryPeriodExecutedWithExecuteDate() {
         val fixture = setup()
-        val plan = fixture.repo.createInstallment("手机", 100, count = 6)
-        assertTrue(fixture.repo.installmentItems(plan.id).all { it.execute_date == 0L })
+        val plan = fixture.repo.createInstallment("手机", 100, count = 6, startDate = dayToMillis(20300101))
+        assertTrue(fixture.repo.installmentItems(plan.id).all { it.execute_date > 0L && it.status == 0L })
         fixture.repo.payOff(plan.id)
         val items = fixture.repo.installmentItems(plan.id)
         assertEquals(6, items.size)
-        assertTrue(items.all { it.status == 1L && it.execute_date > 0L })
+        assertTrue(items.all { it.status == 2L && it.execute_date > 0L })
         assertEquals(6L, fixture.repo.installment(plan.id)!!.executed_count)
     }
 
     @Test
     fun payOffKeepsExecuteDateOfAlreadySettledPeriods() {
         val fixture = setup()
-        val plan = fixture.repo.createInstallment("手机", 100, count = 6)
+        val plan = fixture.repo.createInstallment("手机", 100, count = 6, startDate = dayToMillis(20300101))
         val items = fixture.repo.installmentItems(plan.id)
         // 模拟历史数据：一期已结清且带旧执行日，另一期已结清但执行日为 0。
         fixture.db.planQueries.upsertInstallmentItem(items[0].copy(status = 1L, execute_date = 123L))
@@ -317,7 +320,7 @@ class PlansSyncEnqueueTest {
         val after = fixture.repo.installmentItems(plan.id)
         assertEquals(123L, after[0].execute_date)
         assertEquals(0L, after[1].execute_date)
-        assertTrue(after.drop(2).all { it.status == 1L && it.execute_date > 0L })
+        assertTrue(after.drop(2).all { it.status == 2L && it.execute_date > 0L })
     }
 
     private fun billOf(planId: String, clientId: String) = com.meow.ledger.shared.db.Bill(
