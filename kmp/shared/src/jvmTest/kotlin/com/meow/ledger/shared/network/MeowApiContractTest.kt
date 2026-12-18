@@ -1,7 +1,12 @@
 package com.meow.ledger.shared.network
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -130,6 +135,9 @@ private val CONTRACT_METHODS: Map<String, String> = mapOf(
     "PlatformContracts.personCenterIcons" to "PersonCenter/GetPersonCenterIcons",
 )
 
+/** @Body 包装器的空请求体：确认 wrapper 走 body 通道而非 fields。 */
+private val EMPTY_BODY = buildJsonObject {}
+
 class MeowApiContractTest {
     private class RecordingApi : MeowApi {
         val requests = mutableListOf<EndpointRequest>()
@@ -205,31 +213,31 @@ class MeowApiContractTest {
             FundAccountContracts(api).getIOU("1")
             FundAccountContracts(api).getFundAccountTypes()
 
-            SavePlanContracts(api).createSavePlan(emptyMap())
-            SavePlanContracts(api).updateSavePlan(emptyMap())
-            SavePlanContracts(api).updateSavePlanItem(emptyMap())
-            SavePlanContracts(api).updateSavePlanItemStatus(emptyMap())
-            SavePlanContracts(api).updateSavePlanStatus(emptyMap())
-            SavePlanContracts(api).createSavePlanItem(emptyMap())
-            SavePlanContracts(api).savePlanItemsById(emptyMap())
+            SavePlanContracts(api).createSavePlan(EMPTY_BODY)
+            SavePlanContracts(api).updateSavePlan(EMPTY_BODY)
+            SavePlanContracts(api).updateSavePlanItem(EMPTY_BODY)
+            SavePlanContracts(api).updateSavePlanItemStatus(EMPTY_BODY)
+            SavePlanContracts(api).updateSavePlanStatus(EMPTY_BODY)
+            SavePlanContracts(api).createSavePlanItem(EMPTY_BODY)
+            SavePlanContracts(api).savePlanItemsById(EMPTY_BODY)
             SavePlanContracts(api).getSavePlans()
-            SavePlanContracts(api).getSavePlansByQuery(emptyMap())
+            SavePlanContracts(api).getSavePlansByQuery(EMPTY_BODY)
             SavePlanContracts(api).getSavePlansByType("1")
             SavePlanContracts(api).getFileSavePlans()
             SavePlanContracts(api).wishes()
             SavePlanContracts(api).getIcon()
             SavePlanContracts(api).getSavePlanType()
 
-            InstallmentContracts(api).create(emptyMap())
+            InstallmentContracts(api).create(EMPTY_BODY)
             InstallmentContracts(api).allPlan()
             InstallmentContracts(api).getByPlanId("1")
             InstallmentContracts(api).getByClientId("c")
             InstallmentContracts(api).payOff(emptyMap())
             InstallmentContracts(api).delete("1", "1")
 
-            RefundContracts(api).create(emptyMap())
-            RefundContracts(api).update(emptyMap())
-            RefundContracts(api).delete(emptyMap())
+            RefundContracts(api).create(EMPTY_BODY)
+            RefundContracts(api).update(EMPTY_BODY)
+            RefundContracts(api).delete(EMPTY_BODY)
         }
         assertEquals(29, api.requests.size)
         val paths = api.requests.map { it.path }.toSet()
@@ -268,15 +276,15 @@ class MeowApiContractTest {
             OrderContracts(api).vipConfigs()
             OrderContracts(api).checkStatus("o1")
             OrderContracts(api).rechargeDiscountConfig()
-            OrderContracts(api).alipayUnSign()
+            OrderContracts(api).alipayUnSign(EMPTY_BODY)
 
             VipGroupBuyContracts(api).list()
-            VipGroupBuyContracts(api).bind()
-            VipGroupBuyContracts(api).getByShowId("s1")
+            VipGroupBuyContracts(api).bind(EMPTY_BODY)
+            VipGroupBuyContracts(api).getByShowId(EMPTY_BODY)
 
             PlatformContracts(api).getDialog()
             PlatformContracts(api).getUpdateRemind()
-            PlatformContracts(api).behaviorAdd()
+            PlatformContracts(api).behaviorAdd(EMPTY_BODY)
             PlatformContracts(api).configGetV2(emptyMap())
             PlatformContracts(api).personCenterIcons()
         }
@@ -360,9 +368,9 @@ class MeowApiContractTest {
         record("ImportFileContracts.list", "MemberImportBillFile/List") { ImportFileContracts(api).list() }
         record("ImportFileContracts.delete", "MemberImportBillFile/Delete") { ImportFileContracts(api).delete("1") }
 
-        record("UploadContracts.uploadImages", "Upload/UploadImages") { UploadContracts(api).uploadImages("a.jpg") }
+        record("UploadContracts.uploadImages", "Upload/UploadImages") { UploadContracts(api).uploadImages(EMPTY_BODY) }
         record("UploadContracts.uploadImg", "Upload/UploadImg") { UploadContracts(api).uploadImg("1") }
-        record("UploadContracts.uploadBills", "Upload/UploadBills") { UploadContracts(api).uploadBills("a.csv") }
+        record("UploadContracts.uploadBills", "Upload/UploadBills") { UploadContracts(api).uploadBills(EMPTY_BODY) }
 
         record("FundAccountContracts.create", "FundAccount/Create") { FundAccountContracts(api).create(emptyMap()) }
         record("FundAccountContracts.update", "FundAccount/Update") { FundAccountContracts(api).update(emptyMap()) }
@@ -371,31 +379,31 @@ class MeowApiContractTest {
         record("FundAccountContracts.getIOU", "FundAccount/GetIOU") { FundAccountContracts(api).getIOU("1") }
         record("FundAccountContracts.getFundAccountTypes", "FundAccount/GetFundAccountTypes") { FundAccountContracts(api).getFundAccountTypes() }
 
-        record("SavePlanContracts.createSavePlan", "SavePlan/CreateSavePlan") { SavePlanContracts(api).createSavePlan(emptyMap()) }
-        record("SavePlanContracts.updateSavePlan", "SavePlan/UpdateSavePlan") { SavePlanContracts(api).updateSavePlan(emptyMap()) }
-        record("SavePlanContracts.updateSavePlanItem", "SavePlan/UpdateSavePlanItem") { SavePlanContracts(api).updateSavePlanItem(emptyMap()) }
-        record("SavePlanContracts.updateSavePlanItemStatus", "SavePlan/UpdateSavePlanItemStatus") { SavePlanContracts(api).updateSavePlanItemStatus(emptyMap()) }
-        record("SavePlanContracts.updateSavePlanStatus", "SavePlan/UpdateSavePlanStatus") { SavePlanContracts(api).updateSavePlanStatus(emptyMap()) }
-        record("SavePlanContracts.createSavePlanItem", "SavePlan/CreateSavePlanItem") { SavePlanContracts(api).createSavePlanItem(emptyMap()) }
-        record("SavePlanContracts.savePlanItemsById", "SavePlan/SavePlanItemsById") { SavePlanContracts(api).savePlanItemsById(emptyMap()) }
+        record("SavePlanContracts.createSavePlan", "SavePlan/CreateSavePlan") { SavePlanContracts(api).createSavePlan(EMPTY_BODY) }
+        record("SavePlanContracts.updateSavePlan", "SavePlan/UpdateSavePlan") { SavePlanContracts(api).updateSavePlan(EMPTY_BODY) }
+        record("SavePlanContracts.updateSavePlanItem", "SavePlan/UpdateSavePlanItem") { SavePlanContracts(api).updateSavePlanItem(EMPTY_BODY) }
+        record("SavePlanContracts.updateSavePlanItemStatus", "SavePlan/UpdateSavePlanItemStatus") { SavePlanContracts(api).updateSavePlanItemStatus(EMPTY_BODY) }
+        record("SavePlanContracts.updateSavePlanStatus", "SavePlan/UpdateSavePlanStatus") { SavePlanContracts(api).updateSavePlanStatus(EMPTY_BODY) }
+        record("SavePlanContracts.createSavePlanItem", "SavePlan/CreateSavePlanItem") { SavePlanContracts(api).createSavePlanItem(EMPTY_BODY) }
+        record("SavePlanContracts.savePlanItemsById", "SavePlan/SavePlanItemsById") { SavePlanContracts(api).savePlanItemsById(EMPTY_BODY) }
         record("SavePlanContracts.getSavePlans", "SavePlan/GetSavePlans") { SavePlanContracts(api).getSavePlans() }
-        record("SavePlanContracts.getSavePlansByQuery", "SavePlan/GetSavePlansByQuery") { SavePlanContracts(api).getSavePlansByQuery(emptyMap()) }
+        record("SavePlanContracts.getSavePlansByQuery", "SavePlan/GetSavePlansByQuery") { SavePlanContracts(api).getSavePlansByQuery(EMPTY_BODY) }
         record("SavePlanContracts.getSavePlansByType", "SavePlan/GetSavePlansByType") { SavePlanContracts(api).getSavePlansByType("1") }
         record("SavePlanContracts.getFileSavePlans", "SavePlan/GetFileSavePlans") { SavePlanContracts(api).getFileSavePlans() }
         record("SavePlanContracts.wishes", "SavePlan/Wishes") { SavePlanContracts(api).wishes() }
         record("SavePlanContracts.getIcon", "SavePlan/GetIcon") { SavePlanContracts(api).getIcon() }
         record("SavePlanContracts.getSavePlanType", "SavePlan/GetSavePlanType") { SavePlanContracts(api).getSavePlanType() }
 
-        record("InstallmentContracts.create", "ConsumptionInstallment/Create") { InstallmentContracts(api).create(emptyMap()) }
+        record("InstallmentContracts.create", "ConsumptionInstallment/Create") { InstallmentContracts(api).create(EMPTY_BODY) }
         record("InstallmentContracts.allPlan", "ConsumptionInstallment/AllPlan") { InstallmentContracts(api).allPlan() }
         record("InstallmentContracts.getByPlanId", "ConsumptionInstallment/GetByPlanId") { InstallmentContracts(api).getByPlanId("1") }
         record("InstallmentContracts.getByClientId", "ConsumptionInstallment/GetByClientId") { InstallmentContracts(api).getByClientId("c") }
         record("InstallmentContracts.payOff", "ConsumptionInstallment/PayOff") { InstallmentContracts(api).payOff(emptyMap()) }
         record("InstallmentContracts.delete", "ConsumptionInstallment/Delete") { InstallmentContracts(api).delete("1", "1") }
 
-        record("RefundContracts.create", "BillRefund/Create") { RefundContracts(api).create(emptyMap()) }
-        record("RefundContracts.update", "BillRefund/Update") { RefundContracts(api).update(emptyMap()) }
-        record("RefundContracts.delete", "BillRefund/Delete") { RefundContracts(api).delete(emptyMap()) }
+        record("RefundContracts.create", "BillRefund/Create") { RefundContracts(api).create(EMPTY_BODY) }
+        record("RefundContracts.update", "BillRefund/Update") { RefundContracts(api).update(EMPTY_BODY) }
+        record("RefundContracts.delete", "BillRefund/Delete") { RefundContracts(api).delete(EMPTY_BODY) }
 
         record("AccountContracts.sendCode", "Account/SendCode") { AccountContracts(api).sendCode("13800138000") }
         record("AccountContracts.loginByPhone", "Account/LoginByPhone") { AccountContracts(api).loginByPhone("13800138000", "1234") }
@@ -423,15 +431,15 @@ class MeowApiContractTest {
         record("OrderContracts.vipConfigs", "Order/v2/VipConfigs") { OrderContracts(api).vipConfigs() }
         record("OrderContracts.checkStatus", "Order/CheckStatus") { OrderContracts(api).checkStatus("o1") }
         record("OrderContracts.rechargeDiscountConfig", "Order/GetRechargeDiscountConfig") { OrderContracts(api).rechargeDiscountConfig() }
-        record("OrderContracts.alipayUnSign", "Order/AlipayUnSign") { OrderContracts(api).alipayUnSign() }
+        record("OrderContracts.alipayUnSign", "Order/AlipayUnSign") { OrderContracts(api).alipayUnSign(EMPTY_BODY) }
 
         record("VipGroupBuyContracts.list", "VipGroupBuy/List") { VipGroupBuyContracts(api).list() }
-        record("VipGroupBuyContracts.bind", "VipGroupBuy/Bind") { VipGroupBuyContracts(api).bind() }
-        record("VipGroupBuyContracts.getByShowId", "VipGroupBuy/GetByShowId") { VipGroupBuyContracts(api).getByShowId("s1") }
+        record("VipGroupBuyContracts.bind", "VipGroupBuy/Bind") { VipGroupBuyContracts(api).bind(EMPTY_BODY) }
+        record("VipGroupBuyContracts.getByShowId", "VipGroupBuy/GetByShowId") { VipGroupBuyContracts(api).getByShowId(EMPTY_BODY) }
 
         record("PlatformContracts.getDialog", "Operation/GetDialog") { PlatformContracts(api).getDialog() }
         record("PlatformContracts.getUpdateRemind", "Operation/GetUpdateRemind") { PlatformContracts(api).getUpdateRemind() }
-        record("PlatformContracts.behaviorAdd", "Behavior/Add") { PlatformContracts(api).behaviorAdd() }
+        record("PlatformContracts.behaviorAdd", "Behavior/Add") { PlatformContracts(api).behaviorAdd(EMPTY_BODY) }
         record("PlatformContracts.configGetV2", "Config/GetV2") { PlatformContracts(api).configGetV2(emptyMap()) }
         record("PlatformContracts.personCenterIcons", "PersonCenter/GetPersonCenterIcons") { PlatformContracts(api).personCenterIcons() }
 
@@ -457,5 +465,39 @@ class MeowApiContractTest {
         assertEquals("configManage", request.urlType)
         assertEquals(HttpConfig.CONFIG_BASE, HttpConfig.baseFor(request.path, request.urlType))
         assertEquals(HttpConfig.MAIN_BASE, HttpConfig.baseFor("Bills/PageList", null))
+    }
+
+    @Test
+    fun `body wrappers pass JsonObject through without stringifying numbers or arrays`() {
+        val api = RecordingApi()
+        val body = buildJsonObject {
+            put("planId", JsonPrimitive(123))
+            put("items", buildJsonArray {
+                add(buildJsonObject {
+                    put("money", JsonPrimitive(456))
+                    put("tagIds", buildJsonArray {
+                        add(JsonPrimitive(7))
+                        add(JsonPrimitive(8))
+                    })
+                })
+            })
+        }
+        runBlocking { SavePlanContracts(api).savePlanItemsById(body) }
+
+        val request = api.requests.single()
+        assertEquals("SavePlan/SavePlanItemsById", request.path)
+        assertTrue(request.fields.isEmpty())
+        assertEquals(body, request.body)
+
+        val result = request.body as JsonObject
+        assertEquals(JsonPrimitive(123), result["planId"])
+        assertTrue(result["planId"] is JsonPrimitive && !(result["planId"] as JsonPrimitive).isString)
+        val items = result["items"] as JsonArray
+        val firstItem = items[0] as JsonObject
+        assertEquals(JsonPrimitive(456), firstItem["money"])
+        val tagIds = firstItem["tagIds"] as JsonArray
+        assertEquals(2, tagIds.size)
+        assertEquals(JsonPrimitive(7), tagIds[0])
+        assertEquals(JsonPrimitive(8), tagIds[1])
     }
 }

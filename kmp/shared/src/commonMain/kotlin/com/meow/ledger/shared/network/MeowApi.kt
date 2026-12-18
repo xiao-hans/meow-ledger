@@ -405,14 +405,14 @@ class ImportFileContracts(private val api: MeowApi) {
  * multipart 契约按样本口径传文件体，本地仓库没有云端时仅登记调用意图。
  */
 class UploadContracts(private val api: MeowApi) {
-    suspend fun uploadImages(fileName: String) =
-        api.call(EndpointRequest("Upload/UploadImages", fields = mapOf("fileName" to fileName)))
+    suspend fun uploadImages(body: JsonElement) =
+        api.call(EndpointRequest("Upload/UploadImages", body = body))
 
     suspend fun uploadImg(imgType: String) =
         api.call(EndpointRequest("Upload/UploadImg", fields = mapOf("imgType" to imgType)))
 
-    suspend fun uploadBills(fileName: String) =
-        api.call(EndpointRequest("Upload/UploadBills", fields = mapOf("fileName" to fileName)))
+    suspend fun uploadBills(body: JsonElement) =
+        api.call(EndpointRequest("Upload/UploadBills", body = body))
 }
 
 /** FundAccount 6 个契约：资产账户的增删改查与欠款单（字段名与 EndpointCatalog 一致）。 */
@@ -440,32 +440,32 @@ class FundAccountContracts(private val api: MeowApi) {
 
 /** SavePlan 14 个契约：存钱计划与逐期存入（字段名与 EndpointCatalog 一致，混淆 @Body 的明细字段由仓库自定）。 */
 class SavePlanContracts(private val api: MeowApi) {
-    suspend fun createSavePlan(fields: Map<String, String>) =
-        api.call(EndpointRequest("SavePlan/CreateSavePlan", fields = fields))
+    suspend fun createSavePlan(body: JsonElement) =
+        api.call(EndpointRequest("SavePlan/CreateSavePlan", body = body))
 
-    suspend fun updateSavePlan(fields: Map<String, String>) =
-        api.call(EndpointRequest("SavePlan/UpdateSavePlan", fields = fields))
+    suspend fun updateSavePlan(body: JsonElement) =
+        api.call(EndpointRequest("SavePlan/UpdateSavePlan", body = body))
 
-    suspend fun updateSavePlanItem(fields: Map<String, String>) =
-        api.call(EndpointRequest("SavePlan/UpdateSavePlanItem", fields = fields))
+    suspend fun updateSavePlanItem(body: JsonElement) =
+        api.call(EndpointRequest("SavePlan/UpdateSavePlanItem", body = body))
 
-    suspend fun updateSavePlanItemStatus(fields: Map<String, String>) =
-        api.call(EndpointRequest("SavePlan/UpdateSavePlanItemStatus", fields = fields))
+    suspend fun updateSavePlanItemStatus(body: JsonElement) =
+        api.call(EndpointRequest("SavePlan/UpdateSavePlanItemStatus", body = body))
 
-    suspend fun updateSavePlanStatus(fields: Map<String, String>) =
-        api.call(EndpointRequest("SavePlan/UpdateSavePlanStatus", fields = fields))
+    suspend fun updateSavePlanStatus(body: JsonElement) =
+        api.call(EndpointRequest("SavePlan/UpdateSavePlanStatus", body = body))
 
-    suspend fun createSavePlanItem(fields: Map<String, String>) =
-        api.call(EndpointRequest("SavePlan/CreateSavePlanItem", fields = fields))
+    suspend fun createSavePlanItem(body: JsonElement) =
+        api.call(EndpointRequest("SavePlan/CreateSavePlanItem", body = body))
 
-    suspend fun savePlanItemsById(fields: Map<String, String>) =
-        api.call(EndpointRequest("SavePlan/SavePlanItemsById", fields = fields))
+    suspend fun savePlanItemsById(body: JsonElement) =
+        api.call(EndpointRequest("SavePlan/SavePlanItemsById", body = body))
 
     suspend fun getSavePlans() =
         api.call(EndpointRequest("SavePlan/GetSavePlans", method = "GET"))
 
-    suspend fun getSavePlansByQuery(fields: Map<String, String>) =
-        api.call(EndpointRequest("SavePlan/GetSavePlansByQuery", fields = fields))
+    suspend fun getSavePlansByQuery(body: JsonElement) =
+        api.call(EndpointRequest("SavePlan/GetSavePlansByQuery", body = body))
 
     suspend fun getSavePlansByType(type: String) =
         api.call(EndpointRequest("SavePlan/GetSavePlansByType", fields = mapOf("type" to type)))
@@ -485,8 +485,8 @@ class SavePlanContracts(private val api: MeowApi) {
 
 /** ConsumptionInstallment 6 个契约：分期计划的创建、查询、结清与删除。 */
 class InstallmentContracts(private val api: MeowApi) {
-    suspend fun create(fields: Map<String, String>) =
-        api.call(EndpointRequest("ConsumptionInstallment/Create", fields = fields))
+    suspend fun create(body: JsonElement) =
+        api.call(EndpointRequest("ConsumptionInstallment/Create", body = body))
 
     suspend fun allPlan() =
         api.call(EndpointRequest("ConsumptionInstallment/AllPlan"))
@@ -510,14 +510,14 @@ class InstallmentContracts(private val api: MeowApi) {
 
 /** BillRefund 3 个契约：退款记录的建立、更新与删除。 */
 class RefundContracts(private val api: MeowApi) {
-    suspend fun create(fields: Map<String, String>) =
-        api.call(EndpointRequest("BillRefund/Create", fields = fields))
+    suspend fun create(body: JsonElement) =
+        api.call(EndpointRequest("BillRefund/Create", body = body))
 
-    suspend fun update(fields: Map<String, String>) =
-        api.call(EndpointRequest("BillRefund/Update", fields = fields))
+    suspend fun update(body: JsonElement) =
+        api.call(EndpointRequest("BillRefund/Update", body = body))
 
-    suspend fun delete(fields: Map<String, String>) =
-        api.call(EndpointRequest("BillRefund/Delete", fields = fields))
+    suspend fun delete(body: JsonElement) =
+        api.call(EndpointRequest("BillRefund/Delete", body = body))
 }
 
 
@@ -599,17 +599,19 @@ class OrderContracts(private val api: MeowApi) {
     suspend fun rechargeDiscountConfig() =
         api.call(EndpointRequest("Order/GetRechargeDiscountConfig"))
 
-    suspend fun alipayUnSign() = api.call(EndpointRequest("Order/AlipayUnSign"))
+    suspend fun alipayUnSign(body: JsonElement) =
+        api.call(EndpointRequest("Order/AlipayUnSign", body = body))
 }
 
 /** VipGroupBuy 3 个契约：拼团展示码、列表与绑定。 */
 class VipGroupBuyContracts(private val api: MeowApi) {
     suspend fun list() = api.call(EndpointRequest("VipGroupBuy/List", method = "GET"))
 
-    suspend fun bind() = api.call(EndpointRequest("VipGroupBuy/Bind"))
+    suspend fun bind(body: JsonElement) =
+        api.call(EndpointRequest("VipGroupBuy/Bind", body = body))
 
-    suspend fun getByShowId(showId: String) =
-        api.call(EndpointRequest("VipGroupBuy/GetByShowId", fields = mapOf("showId" to showId)))
+    suspend fun getByShowId(body: JsonElement) =
+        api.call(EndpointRequest("VipGroupBuy/GetByShowId", body = body))
 }
 
 /** S7 平台契约 5 个：运营弹窗、更新提醒、埋点、远程配置与个人中心图标。 */
@@ -618,7 +620,8 @@ class PlatformContracts(private val api: MeowApi) {
 
     suspend fun getUpdateRemind() = api.call(EndpointRequest("Operation/GetUpdateRemind"))
 
-    suspend fun behaviorAdd() = api.call(EndpointRequest("Behavior/Add"))
+    suspend fun behaviorAdd(body: JsonElement) =
+        api.call(EndpointRequest("Behavior/Add", body = body))
 
     /** 样本带 `@Headers({"urlType:configManage"})`，显式传 urlType，不靠路径兜底。 */
     suspend fun configGetV2(fields: Map<String, String>) =
