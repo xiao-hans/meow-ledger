@@ -20,7 +20,7 @@ class FixedGenerateTest {
     @Test
     fun monthlyGeneratesOncePerPeriodAndIsIdempotent() {
         val (fixed, bills, db) = repo()
-        fixed.save(desc = "房租", money = 150000L, billType = 1, fixedType = CYCLE_MONTH.toLong(), fixedDay = 1)
+        fixed.save(desc = "房租", money = 150000L, billType = 1, fixedType = FIXED_MONTHLY.toLong(), fixedDay = 1)
         val fb = fixed.all().first()
         db.fixedQueries.upsert(fb.copy(next_execute_date = ymdToMillis(2026, 11, 1)))
         val now = ymdToMillis(2026, 11, 15)
@@ -38,7 +38,7 @@ class FixedGenerateTest {
     @Test
     fun catchUpGeneratesEveryMissedPeriod() {
         val (fixed, bills, db) = repo()
-        fixed.save(desc = "会员", money = 1500L, billType = 1, fixedType = CYCLE_MONTH.toLong(), fixedDay = 1)
+        fixed.save(desc = "会员", money = 1500L, billType = 1, fixedType = FIXED_MONTHLY.toLong(), fixedDay = 1)
         val fb = fixed.all().first()
         db.fixedQueries.upsert(fb.copy(next_execute_date = ymdToMillis(2026, 10, 1)))
         assertEquals(2, fixed.generateDueBills(ymdToMillis(2026, 11, 15)))
@@ -50,7 +50,7 @@ class FixedGenerateTest {
     @Test
     fun notDueYetGeneratesNothing() {
         val (fixed, bills, db) = repo()
-        fixed.save(desc = "房租", money = 150000L, billType = 1, fixedType = CYCLE_MONTH.toLong(), fixedDay = 1)
+        fixed.save(desc = "房租", money = 150000L, billType = 1, fixedType = FIXED_MONTHLY.toLong(), fixedDay = 1)
         val fb = fixed.all().first()
         db.fixedQueries.upsert(fb.copy(next_execute_date = ymdToMillis(2026, 12, 1)))
         assertEquals(0, fixed.generateDueBills(ymdToMillis(2026, 11, 15)))
@@ -60,7 +60,7 @@ class FixedGenerateTest {
     @Test
     fun weeklyAdvancesSevenDays() {
         val (fixed, bills, db) = repo()
-        fixed.save(desc = "健身", money = 3000L, billType = 1, fixedType = CYCLE_WEEK.toLong(), fixedDay = 1)
+        fixed.save(desc = "健身", money = 3000L, billType = 1, fixedType = FIXED_WEEKLY.toLong(), fixedDay = 1)
         val fb = fixed.all().first()
         db.fixedQueries.upsert(fb.copy(next_execute_date = ymdToMillis(2026, 11, 2)))
         assertEquals(2, fixed.generateDueBills(ymdToMillis(2026, 11, 15))) // 11-02 与 11-09 两期
@@ -82,7 +82,7 @@ class FixedGenerateTest {
             ),
         )
         val before = 1000000L
-        fixed.save(desc = "房租", money = 150000L, billType = 1, fixedType = CYCLE_MONTH.toLong(), fixedDay = 1)
+        fixed.save(desc = "房租", money = 150000L, billType = 1, fixedType = FIXED_MONTHLY.toLong(), fixedDay = 1)
         val fb = fixed.all().first()
         db.fixedQueries.upsert(fb.copy(next_execute_date = ymdToMillis(2026, 11, 1)))
         fixed.generateDueBills(ymdToMillis(2026, 11, 15))
@@ -122,5 +122,33 @@ class FixedGenerateTest {
         assertEquals(12L, bill.member_cate_id)
         assertEquals(2L, bill.book_id)
         assertEquals("3,4", bill.tag_ids)
+    }
+
+    @Test
+    fun dailyGeneratesEveryDayAndIsIdempotent() {
+        val (fixed, bills, db) = repo()
+        fixed.save(desc = "日报", money = 100L, billType = 1, fixedType = FIXED_DAILY.toLong(), fixedDay = 0L)
+        val fb = fixed.all().first()
+        db.fixedQueries.upsert(fb.copy(next_execute_date = ymdToMillis(2026, 11, 13)))
+        assertEquals(3, fixed.generateDueBills(ymdToMillis(2026, 11, 15)))
+        assertTrue(bills.get(0, "fixed-${fb.id}-20261113") != null)
+        assertTrue(bills.get(0, "fixed-${fb.id}-20261114") != null)
+        assertTrue(bills.get(0, "fixed-${fb.id}-20261115") != null)
+        assertEquals(0, fixed.generateDueBills(ymdToMillis(2026, 11, 15)))
+        assertEquals(ymdToMillis(2026, 11, 16), fixed.all().first().next_execute_date)
+    }
+
+    @Test
+    fun workdayGenerationSkipsWeekend() {
+        val (fixed, bills, db) = repo()
+        fixed.save(desc = "通勤", money = 800L, billType = 1, fixedType = FIXED_DAILY.toLong(), fixedDay = 1L)
+        val fb = fixed.all().first()
+        // 2024-01-05 周五起，到 01-08 周一应生成 05、08 两期，跳过周末。
+        db.fixedQueries.upsert(fb.copy(next_execute_date = ymdToMillis(2024, 1, 5)))
+        assertEquals(2, fixed.generateDueBills(ymdToMillis(2024, 1, 8)))
+        assertTrue(bills.get(0, "fixed-${fb.id}-20240105") != null)
+        assertTrue(bills.get(0, "fixed-${fb.id}-20240108") != null)
+        assertTrue(bills.get(0, "fixed-${fb.id}-20240106") == null)
+        assertTrue(bills.get(0, "fixed-${fb.id}-20240107") == null)
     }
 }

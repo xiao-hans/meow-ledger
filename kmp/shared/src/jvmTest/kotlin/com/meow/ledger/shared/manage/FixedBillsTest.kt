@@ -144,4 +144,67 @@ class FixedBillsTest {
     }
 
     private fun leap(year: Int) = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+
+    // ---------------------------------------------------------------- 周期编码与推进（A3）
+
+    @Test
+    fun periodLabelsFollowSampleRegularBillGetPeriod() {
+        assertEquals("每天", fixedPeriodLabel(FIXED_DAILY.toLong(), 0L))
+        assertEquals("每个工作日", fixedPeriodLabel(FIXED_DAILY.toLong(), 1L))
+        assertEquals("每周", fixedPeriodLabel(FIXED_WEEKLY.toLong(), 3L))
+        assertEquals("每月", fixedPeriodLabel(FIXED_MONTHLY.toLong(), 15L))
+    }
+
+    @Test
+    fun saveNormalizesFixedDayByCycleType() {
+        val repo = repo()
+        assertEquals(0L, repo.save("d", 100, fixedType = FIXED_DAILY.toLong(), fixedDay = 0L)!!.fixed_day)
+        assertEquals(5L, repo.save("w", 100, fixedType = FIXED_DAILY.toLong(), fixedDay = 5L)!!.fixed_day)
+        assertEquals(7L, repo.save("wk", 100, fixedType = FIXED_WEEKLY.toLong(), fixedDay = 9L)!!.fixed_day)
+        assertEquals(31L, repo.save("m", 100, fixedType = FIXED_MONTHLY.toLong(), fixedDay = 35L)!!.fixed_day)
+    }
+
+    @Test
+    fun advanceDailyAddsOneDay() {
+        assertEquals(
+            ymdToMillis(2026, 11, 16),
+            advancePeriod(ymdToMillis(2026, 11, 15), FIXED_DAILY.toLong(), 0L),
+        )
+    }
+
+    @Test
+    fun advanceWorkdaySkipsWeekend() {
+        // 2024-01-05 是周五；下一个工作日应是 01-08 周一。
+        val friday = millisOf(2024, 1, 5, 9)
+        assertEquals(ymdToMillis(2024, 1, 8), advancePeriod(friday, FIXED_DAILY.toLong(), 1L))
+        // 周六推进同样跳到周一。
+        assertEquals(ymdToMillis(2024, 1, 8), advancePeriod(millisOf(2024, 1, 6, 9), FIXED_DAILY.toLong(), 1L))
+    }
+
+    @Test
+    fun advanceWeeklyKeepsWeekday() {
+        assertEquals(
+            ymdToMillis(2026, 11, 9),
+            advancePeriod(ymdToMillis(2026, 11, 2), FIXED_WEEKLY.toLong(), 1),
+        )
+    }
+
+    @Test
+    fun advanceMonthlyClampsToMonthLengthAndLeapYear() {
+        // 月末 31 → 30
+        assertEquals(ymdToMillis(2026, 4, 30), advancePeriod(ymdToMillis(2026, 3, 31), FIXED_MONTHLY.toLong(), 31))
+        // 2/29 跨平年 → 2/28，不溢出到 3/1
+        assertEquals(ymdToMillis(2025, 2, 28), advancePeriod(ymdToMillis(2025, 1, 29), FIXED_MONTHLY.toLong(), 29))
+        // 闰年 2/29 保留
+        assertEquals(ymdToMillis(2024, 2, 29), advancePeriod(ymdToMillis(2024, 1, 29), FIXED_MONTHLY.toLong(), 29))
+    }
+
+    @Test
+    fun periodKeyIsStableAcrossDayBoundary() {
+        val midnight = ymdToMillis(2026, 11, 15)
+        assertEquals(20261114L, periodKey(midnight - 1))
+        assertEquals(20261115L, periodKey(midnight))
+        assertEquals(20261115L, periodKey(midnight + 86_399_999L))
+        assertEquals(20261116L, periodKey(midnight + 86_400_000L))
+    }
 }

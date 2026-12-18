@@ -1,0 +1,6 @@
+-- 6 → 7：周期编码对齐样本 RegularBill.getPeriod()。
+--
+-- 旧 KMP 自创编码：月=1、周=2、年=3；样本编码：每天/工作日=0、周=1、月=2（无每年）。
+-- 迁移映射：旧周(2)→新周(1)，旧月(1)→新月(2)，旧年(3)→降级为每月(2，天数保留)。
+-- fixed_day 列不变：旧周存 1..7、旧月存 1..31，新编码下同样范围；旧的「每天/工作日」在此前版本不存在。
+UPDATE fixed_bill SET fixed_type = CASE fixed_type WHEN 1 THEN 2 WHEN 2 THEN 1 WHEN 3 THEN 2 ELSE fixed_type END;

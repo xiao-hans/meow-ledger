@@ -860,7 +860,7 @@ private fun MinePages(
             onBack,
             bookId = BookRepository(database, AppGraph.sync).defaultBookId(),
         )
-        page.startsWith("fixed") -> FixedBillsPage(FixedBillRepository(database), page, onOpen, onBack)
+        page.startsWith("fixed") -> FixedBillsPage(FixedBillRepository(database, AppGraph.sync), page, onOpen, onBack)
         page.startsWith("installment") || page.startsWith("save-plan") || page == "wishes" ->
             PlansPage(PlanRepository(database, AppGraph.sync), page, onOpen, onBack, onLedgerChanged)
         page.startsWith("widget") -> WidgetsPage(
