@@ -109,7 +109,7 @@ class PlansSyncEnqueueTest {
         assertEquals("15", payload.text("saveMoney"))
         assertEquals("工资", payload.text("desc"))
         assertEquals("1", payload.text("type"))
-        assertEquals("save-item-${item.id}", payload.text("clientId"))
+        assertEquals("save-item-${item.id}", payload.text("billClientId"))
         assertTrue(payload.text("saveDate").matches(Regex("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}")))
     }
 
@@ -230,12 +230,30 @@ class PlansSyncEnqueueTest {
     }
 
     @Test
-    fun payOffMarksEveryPeriodExecuted() {
+    fun payOffMarksEveryPeriodExecutedWithExecuteDate() {
         val fixture = setup()
         val plan = fixture.repo.createInstallment("手机", 100, count = 6)
+        assertTrue(fixture.repo.installmentItems(plan.id).all { it.execute_date == 0L })
         fixture.repo.payOff(plan.id)
-        assertTrue(fixture.repo.installmentItems(plan.id).all { it.status == 1L })
+        val items = fixture.repo.installmentItems(plan.id)
+        assertEquals(6, items.size)
+        assertTrue(items.all { it.status == 1L && it.execute_date > 0L })
         assertEquals(6L, fixture.repo.installment(plan.id)!!.executed_count)
+    }
+
+    @Test
+    fun payOffKeepsExecuteDateOfAlreadySettledPeriods() {
+        val fixture = setup()
+        val plan = fixture.repo.createInstallment("手机", 100, count = 6)
+        val items = fixture.repo.installmentItems(plan.id)
+        // 模拟历史数据：一期已结清且带旧执行日，另一期已结清但执行日为 0。
+        fixture.db.planQueries.upsertInstallmentItem(items[0].copy(status = 1L, execute_date = 123L))
+        fixture.db.planQueries.upsertInstallmentItem(items[1].copy(status = 1L, execute_date = 0L))
+        fixture.repo.payOff(plan.id)
+        val after = fixture.repo.installmentItems(plan.id)
+        assertEquals(123L, after[0].execute_date)
+        assertEquals(0L, after[1].execute_date)
+        assertTrue(after.drop(2).all { it.status == 1L && it.execute_date > 0L })
     }
 
     private fun billOf(planId: String, clientId: String) = com.meow.ledger.shared.db.Bill(

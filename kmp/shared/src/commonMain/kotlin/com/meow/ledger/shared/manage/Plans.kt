@@ -201,17 +201,19 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         // -1 表示沿用计划里的剩余利息；0 表示用户把剩余利息抹成 0（提前结清常见）。
         val settleInterest = if (remainingInterest < 0) old.remaining_interest else remainingInterest.coerceAtLeast(0)
         val settleAsset = if (fromAssetId > 0) fromAssetId else old.deduction_asset_id
+        val now = currentTimeMillis()
         val row = old.copy(
             status = INSTALLMENT_PAID_OFF,
             remaining_money = 0,
             remaining_interest = 0,
             executed_count = old.total_count,
-            update_time = currentTimeMillis(),
+            update_time = now,
         )
         db.transaction {
             db.planQueries.upsert(row)
             installmentItems(id).forEach { item ->
-                if (item.status != 1L) db.planQueries.upsertInstallmentItem(item.copy(status = 1L))
+                // 只写尚未结清的期数；历史已结清期数保留原执行日，不回填成结清日。
+                if (item.status != 1L) db.planQueries.upsertInstallmentItem(item.copy(status = 1L, execute_date = now))
             }
         }
         enqueueWrite(
@@ -614,7 +616,8 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
                 put("desc", JsonPrimitive(item.remark))
                 put("type", JsonPrimitive("1"))
                 put("saveDate", JsonPrimitive(isoDateTime(item.create_time)))
-                put("clientId", JsonPrimitive("save-item-${item.id}"))
+                // 样本 PlanItemEntity 的幂等字段叫 billClientId，不是 clientId。
+                put("billClientId", JsonPrimitive("save-item-${item.id}"))
             },
             clientId = "save-item-${item.id}",
         )
@@ -640,6 +643,7 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
                             put("money", JsonPrimitive(centsToYuan(item.money)))
                             put("interest", JsonPrimitive(centsToYuan(item.interest)))
                             put("isExecuted", JsonPrimitive(boolText(false)))
+                            // InstallmentItemReq 有该字段，Create 阶段必然未执行，空串即样本语义。
                             put("executedDate", JsonPrimitive(""))
                         })
                     }
