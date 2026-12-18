@@ -220,6 +220,7 @@ ad_free: 不接入广告 SDK，不调用广告请求端点
 | 账本协作、月起始日、导入四步向导、存钱分期基础 | `8bed042`、`e538058`、`be2e181`、`18af1df`、`d2ad4e4`、`3db793e`、`70f6c15` | 合并后 79 套件 / 499 用例 / 0 失败 |
 | FundAccount / BillsBook / Budget 共 16 个写端点入 `sync_queue` | `0054513`、`f68f754`、`ea5957c`、`0f5a0ee` | 82 套件 / 543 用例 / 0 失败 |
 | 存钱与分期完整化（归档查询、愿望清单路由、结清标记、本金余数、提前结清、删除双选） | `f6dcee4`、`95f003f`、`d087b58`、`ceeda80`、`009c5a4`、`98a64a1`、`e5686b9` | 85 套件 / 579 用例 / 0 失败；`:checkAdDeps :shared:jvmTest :app:assembleDebug` BUILD SUCCESSFUL in 2m 5s，黑名单 32 项未命中 |
-| 上报口径对齐（BillItem 补到 20 字段、金额分→元、`memberId` 删除、`BillDelInfo` 正名、`billClientId`、结清写执行日） | `e9cea0c`、`f6a73b9` | 86 套件 / 585 用例 / 0 失败；`:checkAdDeps :shared:jvmTest :app:assembleDebug` BUILD SUCCESSFUL in 2m 6s，黑名单 32 项未命中 |
+| 上报口径对齐（BillItem 补到 20 字段、金额分→元、`memberId` 删除、`BillDelInfo` 正名、`billClientId`、结清写执行日） | `e9cea0c`、`f6a73b9` | 86 套件 / 585 用例；`BUILD SUCCESSFUL in 2m 6s` |
+| 上报字段、周期账编码与来源枚举对齐（images JSON 数组、CreateSavePlanItem 8 字段、存钱状态入队、18 个 `@Body` wrapper、`6.sqm` 周期编码、`7.sqm` source 枚举、dayToMillis/grantSavePlan） | `d5e040b`、`c360446`、`d2c4ca4`、`9d727e8` | 89 套件 / 616 用例；`BUILD SUCCESSFUL in 2m 24s` | 86 套件 / 585 用例 / 0 失败；`:checkAdDeps :shared:jvmTest :app:assembleDebug` BUILD SUCCESSFUL in 2m 6s，黑名单 32 项未命中 |
 
 > 各批次均为编译 + JVM 测试验证；本轮新增页面（资产 / 预算 / OCR / 存钱 / 分期）未上真机，模拟器仪器测试 14 项仅覆盖启动与小组件配置路径。

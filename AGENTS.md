@@ -83,12 +83,12 @@ KMP 阿柴风格以仓库内的 `kmp/ui/src/commonMain/kotlin/com/meow/ledger/ui
 
 ## 3. 数据模型与迁移
 
-- 当前 SQLDelight schema 为 **version 6**，`.sq` 文件共 **38 张表**；`Member.sq` 只有查询、没有建表。`spec/ddl.sql` 是逻辑基线，实际列以 `kmp/shared/src/commonMain/sqldelight/` 为准。
-- `kmp/shared/build.gradle.kts` 的 `version = 6`；迁移文件为 `migrations/1.sqm` 至 `5.sqm`。
-- 迁移语义：`N.sqm` 表示从版本 N 升级到 N+1。`3.sqm` 修复「版本戳已是 3、结构却漂移」的历史库；`4.sqm` 增加 `ticket_image`；`5.sqm` 增加 `qq_session`。`MigrationTest` 覆盖 v1、v2、由 v1 升上来但未跑迁移的 v2、v3 漂移库、v4、v5 升到 v6，并校验升级后结构等于全新安装、核心账单数据不丢。
+- 当前 SQLDelight schema 为 **version 8**，`.sq` 文件共 **38 张表**；`Member.sq` 只有查询、没有建表。`spec/ddl.sql` 是逻辑基线，实际列以 `kmp/shared/src/commonMain/sqldelight/` 为准。
+- `kmp/shared/build.gradle.kts` 的 `version = 8`；迁移文件为 `migrations/1.sqm` 至 `7.sqm`。
+- 迁移语义：`N.sqm` 表示从版本 N 升级到 N+1。`3.sqm` 修复「版本戳已是 3、结构却漂移」的历史库；`4.sqm` 增加 `ticket_image`；`5.sqm` 增加 `qq_session`；`6.sqm` 把 `fixed_bill.fixed_type` 从旧编码（月=1/周=2/年=3）迁到样本编码（每天或工作日=0/周=1/月=2）；`7.sqm` 把 `bill.source` 从旧编码（2 截屏/3 OCR/4 导入/5 周期）迁到样本编码（2 导入/3 定时/4 存钱/6 截屏/7 OCR）。`MigrationTest` 覆盖 v1 至 v7 升到 v8，并校验升级后结构等于全新安装、核心账单数据不丢。
 - **硬规则**：每次修改 `.sq` 必须新增下一个 `N.sqm`，同时把 `version` +1；否则老安装查询不存在的表会启动崩溃。迁移测试必须与 schema 变更同一次提交。
 - `bill` 使用复合主键 `(member_id, client_id)`；`client_id` 是端侧幂等键。
-- `bill.type`：`1 支出 / 2 收入 / 3 转账`；`bill.source`：`0 手工 / 1 通知 / 2 截屏 / 3 OCR / 4 导入 / 5 周期`。
+- `bill.type`：`1 支出 / 2 收入 / 3 转账`；`bill.source` 对齐样本 `Bill.getSourceStr()`：`0 手工 / 1 自动(通知) / 2 导入 / 3 定时(周期) / 4 存钱 / 5 自动(无障碍) / 6 截屏 / 7 OCR / 9 分期`（样本 8 同 OCR、10 同分期）。
 - `day` 为 `yyyyMMdd` 整数；时间格式为 `yyyy-MM-dd HH:mm:ss`；金额列是 `bill.money INTEGER`，单位是整数分，不使用 `REAL`/`double` 累加金额。
 - `sync_queue` 是本地写入后的同步队列；本地优先、断网可记账是硬约束。
 - 自动记账去重键：`hash(sourceApp + money + occurredAt/60s + merchant)`；通知、无障碍、截屏三路共用。识别结果先进入待确认队列，绝不静默入账。
@@ -100,7 +100,7 @@ KMP 阿柴风格以仓库内的 `kmp/ui/src/commonMain/kotlin/com/meow/ledger/ui
 |---|---|---|
 | 运行形态 | Kotlin Multiplatform + Compose Multiplatform Android App | 唯一交付物；`:app` 装配 `:shared` 与 `:ui` |
 | 样式 | `kmp/ui/` 的阿柴薄荷 / 暖纸主题 token | 深浅色三态；页面不硬编码颜色 |
-| 本地库 | SQLDelight 2.4.1 + `MeowDatabase` | schema v6，38 张表，迁移 1–5 |
+| 本地库 | SQLDelight 2.4.1 + `MeowDatabase` | schema v8，38 张表，迁移 1–7 |
 | 网络 | Ktor Client 3.6.0 + `MeowApi` | 114 条契约记录，明文 JSON，统一响应封装 |
 | 系统能力 | Android Service / Receiver / Provider 与动态权限 | 通知监听、无障碍、MediaProjection、精确闹钟、小组件、生物识别 |
 | 图表 | Compose Canvas | 使用语义主题色，深浅色可读 |
