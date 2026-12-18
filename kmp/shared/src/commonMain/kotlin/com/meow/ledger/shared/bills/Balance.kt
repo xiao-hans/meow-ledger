@@ -38,9 +38,19 @@ fun assetDeltas(bill: Bill): List<Pair<Long, Long>> {
     }
 
     if (recognized && bill.interest != 0L) {
-        when (bill.interest_reckon_type) {
-            1L -> add(bill.from_assets_id, -bill.interest)
-            2L -> add(bill.to_assets_id, bill.interest)
+        when (bill.type) {
+            // 5/9/15：利息是成本。1 从转出账户另扣，2 从转入账户另扣。
+            5L, 9L, 15L -> when (bill.interest_reckon_type) {
+                1L -> add(bill.from_assets_id, -bill.interest)
+                2L -> add(bill.to_assets_id, -bill.interest)
+            }
+            // 8/14：利息是收益。1 补回转出账户，2 补进转入账户。
+            8L, 14L -> when (bill.interest_reckon_type) {
+                1L -> add(bill.from_assets_id, bill.interest)
+                2L -> add(bill.to_assets_id, bill.interest)
+            }
+            // 3 兼容旧账单：不叠加利息；1/2/10/11 与其它类型也忽略利息。
+            else -> Unit
         }
     }
     return merged.filterValues { it != 0L }.map { it.key to it.value }

@@ -3,6 +3,8 @@ package com.meow.ledger.shared.manage
 import com.meow.ledger.shared.auto.billDayOf
 import com.meow.ledger.shared.bills.BillsRepository
 import com.meow.ledger.shared.bills.SOURCE_FIXED
+import com.meow.ledger.shared.bills.TYPE_EXPENSE
+import com.meow.ledger.shared.bills.TYPE_INCOME
 import com.meow.ledger.shared.bills.centsToYuan
 import com.meow.ledger.shared.db.Bill
 import com.meow.ledger.shared.db.Bill_remind
@@ -23,6 +25,18 @@ import kotlinx.serialization.json.put
 const val FIXED_DAILY = 0
 const val FIXED_WEEKLY = 1
 const val FIXED_MONTHLY = 2
+
+/** 样本 bill.type：3 是旧版互转（只读兼容），5 账户互转，9 信用还款。 */
+const val BILL_TYPE_MUTUAL_TRANSFER = 5L
+const val BILL_TYPE_CREDIT_REPAYMENT = 9L
+
+/** 周期账类型 5/9 使用的保留分类 ID，与账单 payee 语义一致。 */
+const val CATEGORY_CREDIT_REPAYMENT = 101L
+const val CATEGORY_MUTUAL_TRANSFER = 104L
+
+/** 利息计入方：1 从转出账户扣，2 向转入账户加。 */
+const val INTEREST_FROM = 1L
+const val INTEREST_TO = 2L
 
 /** 样本周期的可读标签，供 UI 列表与表单复用。 */
 fun fixedPeriodLabel(fixedType: Long, fixedDay: Long): String = when {
@@ -51,14 +65,45 @@ class FixedBillRepository(private val db: MeowDatabase, private val sync: SyncEn
         bookId: Long? = null,
         assetsId: Long? = null,
         tagIds: String? = null,
+        toAssetsId: Long? = null,
+        currency: String? = null,
+        startDate: Long? = null,
+        endDate: Long? = null,
+        interest: Long? = null,
+        interestReckonType: Long? = null,
     ): Fixed_bill? {
         val now = currentTimeMillis()
         val old = if (id.isEmpty()) null else one(id) ?: return null
+        val normalizedBillType = normalizeBillType(billType)
+        val oldCategory = old?.takeIf { it.type == normalizedBillType }?.member_cate_id
+        val category = when {
+            memberCateId != null && memberCateId > 0L -> memberCateId
+            oldCategory != null && oldCategory > 0L -> oldCategory
+            else -> defaultCategoryOf(normalizedBillType)
+        }
+        val rawInterest = interest ?: old?.interest ?: 0L
+        if (rawInterest < 0L) return null
+        val normalizedInterest = rawInterest.coerceAtLeast(0L)
+        val rawReckon = interestReckonType ?: old?.interest_reckon_type ?: 0L
+        if (normalizedInterest > 0L && rawReckon != INTEREST_FROM && rawReckon != INTEREST_TO) return null
+        if (rawReckon == INTEREST_TO && normalizedInterest > money) return null
+        val normalizedReckon = normalizeInterestReckonType(rawReckon, normalizedInterest)
+        val rawStartDate = startDate ?: old?.start_date ?: 0L
+        val rawEndDate = endDate ?: old?.end_date ?: 0L
+        if (rawStartDate > 0L && rawEndDate > 0L && rawEndDate <= rawStartDate) return null
+        val fromAssetsId = assetsId ?: old?.assets_id ?: 1L
+        val targetAssetsId = toAssetsId ?: old?.to_assets_id ?: 0L
+        if (normalizedBillType == BILL_TYPE_MUTUAL_TRANSFER || normalizedBillType == BILL_TYPE_CREDIT_REPAYMENT) {
+            if (fromAssetsId == targetAssetsId || (fromAssetsId <= 0L && targetAssetsId <= 0L)) return null
+        }
+        val normalizedNotInBudget = notInBudget || normalizedBillType == TYPE_INCOME ||
+            normalizedBillType == BILL_TYPE_MUTUAL_TRANSFER ||
+            normalizedBillType == BILL_TYPE_CREDIT_REPAYMENT
         val row = Fixed_bill(
             id = old?.id ?: newId(),
-            member_cate_id = memberCateId?.takeIf { it > 0 } ?: old?.takeIf { it.type == billType }?.member_cate_id ?: if (billType == 2L) 101 else 9,
+            member_cate_id = category,
             money = money,
-            type = billType,
+            type = normalizedBillType,
             fixed_type = fixedType,
             fixed_day = when (fixedType) {
                 // 样本口径：fixedType=0 时 fixedDay=0 是「每天」，非 0 是「每个工作日」。
@@ -67,12 +112,24 @@ class FixedBillRepository(private val db: MeowDatabase, private val sync: SyncEn
                 else -> fixedDay.coerceIn(1L, 31L)
             },
             book_id = bookId?.takeIf { it > 0 } ?: old?.book_id ?: 1,
-            assets_id = assetsId ?: old?.assets_id ?: 1,
+            assets_id = fromAssetsId,
+            to_assets_id = targetAssetsId,
+            currency = currency?.takeIf { it.isNotBlank() } ?: old?.currency?.takeIf { it.isNotBlank() } ?: "CNY",
+            start_date = rawStartDate,
+            end_date = rawEndDate,
+            interest = if (normalizedBillType == TYPE_EXPENSE || normalizedBillType == TYPE_INCOME) 0L else normalizedInterest,
+            interest_reckon_type = if (normalizedBillType == TYPE_EXPENSE || normalizedBillType == TYPE_INCOME) {
+                0L
+            } else normalizedReckon,
             desc = desc.ifBlank { "周期账" },
             tag_ids = tagIds ?: old?.tag_ids ?: "",
             status = 1,
-            not_in_budget = if (notInBudget) 1 else 0,
-            next_execute_date = old?.next_execute_date ?: now,
+            not_in_budget = if (normalizedNotInBudget) 1 else 0,
+            next_execute_date = old?.next_execute_date ?: if (rawStartDate > 0L) {
+                alignFirst(0L, rawStartDate, fixedType, fixedDay)
+            } else {
+                now
+            },
             create_time = old?.create_time ?: now,
             update_time = now,
         )
@@ -136,20 +193,29 @@ class FixedBillRepository(private val db: MeowDatabase, private val sync: SyncEn
         val bills = BillsRepository(db, sync)
         var created = 0
         all().filter { it.status == 1L }.forEach { fb ->
-            var next = if (fb.next_execute_date > 0L) fb.next_execute_date else fb.create_time
+            var next = alignFirst(
+                if (fb.next_execute_date > 0L) fb.next_execute_date else fb.create_time,
+                fb.start_date,
+                fb.fixed_type,
+                fb.fixed_day,
+            )
+            if (fb.start_date > 0L) next = alignFirst(next, fb.start_date, fb.fixed_type, fb.fixed_day)
             var guard = 0
             while (next in 1..nowMillis && guard < 120) {
+                if (!isDueOn(billDayOf(next), fb.start_date, fb.end_date)) break
                 val period = periodKey(next)
                 val clientId = "fixed-${fb.id}-$period"
                 if (bills.get(memberId, clientId) == null) {
                     val bill = Bill(
                         member_id = memberId, client_id = clientId, money = fb.money, refund_money = 0, type = fb.type,
-                        exchange = 0, book_id = fb.book_id, member_cate_id = fb.member_cate_id, currency = "CNY",
+                        exchange = 0, book_id = fb.book_id, member_cate_id = fb.member_cate_id,
+                        currency = fb.currency.ifBlank { "CNY" },
                         day = period, desc = fb.desc, not_in_budget = fb.not_in_budget, images = "",
                         update_date = nowMillis, create_date = nowMillis, status = 0,
-                        to_assets_id = if (fb.type == 2L) fb.assets_id else 0,
-                        from_assets_id = if (fb.type == 2L) 0 else fb.assets_id,
-                        interest = 0, interest_reckon_type = 0, tag_ids = fb.tag_ids,
+                        to_assets_id = dualAccountTo(fb),
+                        from_assets_id = dualAccountFrom(fb),
+                        interest = fb.interest, interest_reckon_type = fb.interest_reckon_type,
+                        tag_ids = fb.tag_ids,
                         source = SOURCE_FIXED, import_id = 0L, repayment_day = 0,
                         local_create_time = nowMillis, local_update_time = nowMillis,
                         installment_plan_id = "", installment_num = 0, installment_money = 0, installment_interest = 0,
@@ -208,28 +274,29 @@ class FixedBillRepository(private val db: MeowDatabase, private val sync: SyncEn
         put("billBookId", JsonPrimitive(row.book_id.toString()))
         put("memberCateId", JsonPrimitive(row.member_cate_id.toString()))
         put("billType", JsonPrimitive(row.type.toString()))
-        put("fromFundAccountId", JsonPrimitive((if (row.type == 2L) 0L else row.assets_id).toString()))
-        put("toFundAccountId", JsonPrimitive((if (row.type == 2L) row.assets_id else 0L).toString()))
-        put("interest", JsonPrimitive("0"))
-        put("interestReckonType", JsonPrimitive("0"))
+        put("fromFundAccountId", JsonPrimitive(dualAccountFrom(row).toString()))
+        put("toFundAccountId", JsonPrimitive(dualAccountTo(row).toString()))
+        put("interest", JsonPrimitive(centsToYuan(row.interest)))
+        put("interestReckonType", JsonPrimitive(row.interest_reckon_type.toString()))
         put("notInBudget", JsonPrimitive(boolText(row.not_in_budget == 1L)))
-        put("currency", JsonPrimitive("CNY"))
+        put("currency", JsonPrimitive(row.currency))
         put("tagIds", JsonPrimitive(row.tag_ids))
         put("fixedType", JsonPrimitive(row.fixed_type.toString()))
         put("fixedDay", JsonPrimitive(row.fixed_day.toString()))
         put("desc", JsonPrimitive(row.desc))
-        put("startDate", JsonPrimitive(isoDateTime(row.next_execute_date)))
-        put("endDate", JsonPrimitive(""))
+        put("startDate", JsonPrimitive(isoDate(row.start_date)))
+        if (row.end_date > 0L) put("endDate", JsonPrimitive(isoDate(row.end_date)))
     }
 
     private fun boolText(value: Boolean): String = if (value) "true" else "false"
 
-    private fun isoDateTime(millis: Long): String {
-        val day = billDayOf(millis)
-        val seconds = ((millis / 1000) % 86_400).let { if (it < 0) it + 86_400 else it }
+    private fun isoDate(day: Long): String {
+        if (day <= 0L) return ""
+        val year = day / 10_000
+        val month = day / 100 % 100
+        val dom = day % 100
         fun two(value: Long): String = value.toString().padStart(2, '0')
-        return "${day / 10_000}-${two(day / 100 % 100)}-${two(day % 100)} " +
-            "${two(seconds / 3600)}:${two(seconds / 60 % 60)}:${two(seconds % 60)}"
+        return "$year-${two(month)}-${two(dom)}"
     }
 }
 
@@ -245,6 +312,60 @@ private fun isLeap(year: Int): Boolean = year % 4 == 0 && (year % 100 != 0 || ye
 
 /** yyyyMMdd 期次键，同时是自动入账幂等 client_id 的一部分。 */
 internal fun periodKey(millis: Long): Long = billDayOf(millis)
+
+private fun normalizeBillType(type: Long): Long = when (type) {
+    TYPE_EXPENSE, TYPE_INCOME, BILL_TYPE_MUTUAL_TRANSFER, BILL_TYPE_CREDIT_REPAYMENT -> type
+    // 样本旧版 type3 只做只读兼容，不把它写进新的周期账。
+    else -> TYPE_EXPENSE
+}
+
+private fun defaultCategoryOf(type: Long): Long = when (type) {
+    TYPE_INCOME -> 101L
+    BILL_TYPE_MUTUAL_TRANSFER -> CATEGORY_MUTUAL_TRANSFER
+    BILL_TYPE_CREDIT_REPAYMENT -> CATEGORY_CREDIT_REPAYMENT
+    else -> 9L
+}
+
+private fun normalizeInterestReckonType(type: Long, interest: Long): Long {
+    if (interest <= 0L) return 0L
+    return if (type == INTEREST_FROM || type == INTEREST_TO) type else INTEREST_FROM
+}
+
+/** 5/9 是双账户，其它类型沿用旧的单账户方向。 */
+private fun dualAccountFrom(row: Fixed_bill): Long = when (row.type) {
+    BILL_TYPE_MUTUAL_TRANSFER, BILL_TYPE_CREDIT_REPAYMENT -> row.assets_id
+    TYPE_INCOME -> 0L
+    else -> row.assets_id
+}
+
+private fun dualAccountTo(row: Fixed_bill): Long = when (row.type) {
+    BILL_TYPE_MUTUAL_TRANSFER, BILL_TYPE_CREDIT_REPAYMENT -> row.to_assets_id
+    TYPE_INCOME -> row.assets_id
+    else -> 0L
+}
+
+/** 把首次执行日收敛到周期网格：startDate 为 0 时保持旧行为。 */
+internal fun alignFirst(millis: Long, startDate: Long, fixedType: Long, fixedDay: Long): Long {
+    if (startDate <= 0L) return millis
+    val (year, month, _) = ymdOf(startDate)
+    var next = if (fixedType == FIXED_MONTHLY.toLong()) {
+        ymdToMillis(year, month, fixedDay.coerceIn(1L, 31L).toInt().coerceAtMost(monthLength(year, month)))
+    } else {
+        ymdToMillis(year, month, 1)
+    }
+    var guard = 0
+    while (billDayOf(next) < startDate && guard < 120) {
+        val last = next
+        next = advancePeriod(next, fixedType, fixedDay)
+        guard++
+        if (next <= last) return localDayMillis(startDate)
+    }
+    return next
+}
+
+/** 起止窗口含当天；endDate=0 表示永不结束。 */
+internal fun isDueOn(day: Long, startDate: Long, endDate: Long): Boolean =
+    day > 0L && (startDate <= 0L || day >= startDate) && (endDate <= 0L || day <= endDate)
 
 /** yyyyMMdd → (年, 月, 日)。 */
 private fun ymdOf(day: Long): Triple<Int, Int, Int> =

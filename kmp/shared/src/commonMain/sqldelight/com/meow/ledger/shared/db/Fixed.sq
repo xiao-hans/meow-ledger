@@ -12,6 +12,12 @@ CREATE TABLE fixed_bill (
   tag_ids TEXT NOT NULL DEFAULT '',
   status INTEGER NOT NULL DEFAULT 0,
   not_in_budget INTEGER NOT NULL DEFAULT 0,
+  to_assets_id INTEGER NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'CNY',
+  start_date INTEGER NOT NULL DEFAULT 0,
+  end_date INTEGER NOT NULL DEFAULT 0,
+  interest INTEGER NOT NULL DEFAULT 0,
+  interest_reckon_type INTEGER NOT NULL DEFAULT 0,
   next_execute_date INTEGER NOT NULL DEFAULT 0,
   create_time INTEGER NOT NULL DEFAULT 0,
   update_time INTEGER NOT NULL DEFAULT 0
@@ -20,10 +26,14 @@ CREATE TABLE fixed_bill (
 selectAll:
 SELECT * FROM fixed_bill ORDER BY create_time DESC;
 
+selectById:
+SELECT * FROM fixed_bill WHERE id = ?;
+
 upsert:
 INSERT OR REPLACE INTO fixed_bill(
   id, member_cate_id, money, type, fixed_type, fixed_day, book_id, assets_id,
-  desc, tag_ids, status, not_in_budget, next_execute_date, create_time, update_time
+  desc, tag_ids, status, not_in_budget, to_assets_id, currency, start_date, end_date,
+  interest, interest_reckon_type, next_execute_date, create_time, update_time
 ) VALUES ?;
 
 deleteOne:

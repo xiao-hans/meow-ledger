@@ -55,18 +55,28 @@ class BackupRepository(private val db: MeowDatabase, private val driver: SqlDriv
     fun restore(text: String): RestoreResult {
         val backup = parseBackup(text)
         val before = export()
+        val legacyFixedColumns = backup.tables["fixed_bill"]?.jsonArray?.firstOrNull()
+            ?.jsonArray?.size == 15
         db.transaction {
             TABLES.forEach { (table, _) -> driver.exec("DELETE FROM $table") }
             // 外键按依赖顺序不启用；显式顺序保证父表先于子表。
             TABLES.forEach { (table, columns) ->
                 val rows = backup.tables[table]?.jsonArray ?: JsonArray(emptyList())
-                rows.forEach { element ->
+                rows.forEachIndexed { rowIndex, element ->
                     val cells = element.jsonArray
-                    require(cells.size == columns.size) { "$table 的列数与备份不一致" }
+                    val padded = if (legacyFixedColumns && table == "fixed_bill" && cells.size == 15) {
+                        JsonArray(cells.take(12) + listOf(
+                            JsonPrimitive(0L), JsonPrimitive("CNY"), JsonPrimitive(0L),
+                            JsonPrimitive(0L), JsonPrimitive(0L), JsonPrimitive(0L),
+                        ) + cells.takeLast(3))
+                    } else cells
+                    require(padded.size == columns.size) {
+                        "$table 第 ${rowIndex + 1} 行的列数与备份不一致"
+                    }
                     val values = columns.mapIndexed { index, column ->
-                        if (column.name == "reminder_id" && cells[index] is JsonNull) "NULL"
-                        else if (column.type == ColumnType.INTEGER) (cells[index].jsonPrimitive.longOrNull ?: 0L).toString()
-                        else "'" + cells[index].jsonPrimitive.contentOrNull.orEmpty().replace("'", "''") + "'"
+                        if (column.name == "reminder_id" && padded[index] is JsonNull) "NULL"
+                        else if (column.type == ColumnType.INTEGER) (padded[index].jsonPrimitive.longOrNull ?: 0L).toString()
+                        else "'" + padded[index].jsonPrimitive.contentOrNull.orEmpty().replace("'", "''") + "'"
                     }
                     driver.exec("INSERT OR REPLACE INTO $table (${columns.joinToString(",") { it.name }}) VALUES (${values.joinToString(",")})")
                 }
@@ -90,7 +100,10 @@ class BackupRepository(private val db: MeowDatabase, private val driver: SqlDriv
             if (table == "member_remind" && table !in tables) return@forEach
             val rows = tables[table] ?: throw IllegalArgumentException("备份文件缺少 $table")
             val first = rows.jsonArray.firstOrNull() ?: return@forEach
-            require(first.jsonArray.size == columns.size) { "$table 的列数与当前版本不一致" }
+            val legacyFixed = table == "fixed_bill" && first.jsonArray.size == 15
+            require(legacyFixed || first.jsonArray.size == columns.size) {
+                "$table 的列数与当前版本不一致"
+            }
         }
         return BackupEnvelope(format!!, version!!, tables)
     }
@@ -135,7 +148,7 @@ private val TABLES: List<Pair<String, List<Column>>> = listOf(
     "category" to listOf(C("id", I), C("member_id", I), C("cate_id", I), C("type", I), C("title"), C("icon_id", I), C("base_icon"), C("icon"), C("is_custom", I), C("status", I), C("sort", I), C("hidden", I)),
     "remote_config" to listOf(C("key"), C("value"), C("update_time", I)),
     "user_setting" to listOf(C("key"), C("value")),
-    "fixed_bill" to listOf(C("id"), C("member_cate_id", I), C("money", I), C("type", I), C("fixed_type", I), C("fixed_day", I), C("book_id", I), C("assets_id", I), C("desc"), C("tag_ids"), C("status", I), C("not_in_budget", I), C("next_execute_date", I), C("create_time", I), C("update_time", I)),
+    "fixed_bill" to listOf(C("id"), C("member_cate_id", I), C("money", I), C("type", I), C("fixed_type", I), C("fixed_day", I), C("book_id", I), C("assets_id", I), C("desc"), C("tag_ids"), C("status", I), C("not_in_budget", I), C("to_assets_id", I), C("currency"), C("start_date", I), C("end_date", I), C("interest", I), C("interest_reckon_type", I), C("next_execute_date", I), C("create_time", I), C("update_time", I)),
     "bill_remind" to listOf(C("id"), C("title"), C("time"), C("day", I), C("hour", I), C("fixed_bill_id"), C("repeat_type", I), C("enabled", I), C("create_time", I), C("update_time", I)),
     "member_remind" to listOf(C("id", I), C("reminder_id", I), C("title"), C("content"), C("remind_time"), C("status", I), C("create_time"), C("update_time")),
     "group_vip" to listOf(C("id"), C("show_id"), C("status", I), C("create_time", I)),

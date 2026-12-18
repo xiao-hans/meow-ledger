@@ -207,4 +207,53 @@ class FixedBillsTest {
         assertEquals(20261115L, periodKey(midnight + 86_399_999L))
         assertEquals(20261116L, periodKey(midnight + 86_400_000L))
     }
+
+    @Test
+    fun dualAccountTypesValidateAndUseReservedCategories() {
+        val repo = repo()
+        val transfer = repo.save(
+            "互转", 1000, billType = BILL_TYPE_MUTUAL_TRANSFER,
+            assetsId = 1L, toAssetsId = 2L,
+        )!!
+        assertEquals(104L, transfer.member_cate_id)
+        assertEquals(2L, transfer.to_assets_id)
+        assertEquals(1L, transfer.not_in_budget)
+        assertEquals(null, repo.save("同账户", 1000, billType = BILL_TYPE_MUTUAL_TRANSFER, assetsId = 1L, toAssetsId = 1L))
+        assertEquals(null, repo.save("空账户", 1000, billType = BILL_TYPE_CREDIT_REPAYMENT, assetsId = 0L, toAssetsId = 0L))
+        val repayment = repo.save("还款", 1000, billType = BILL_TYPE_CREDIT_REPAYMENT, assetsId = 3L, toAssetsId = 4L)!!
+        assertEquals(101L, repayment.member_cate_id)
+    }
+
+    @Test
+    fun interestValidationFollowsReckonTypeAndAmount() {
+        val repo = repo()
+        assertEquals(null, repo.save("负利息", 1000, billType = BILL_TYPE_MUTUAL_TRANSFER, assetsId = 1L, toAssetsId = 2L, interest = -1L))
+        assertEquals(null, repo.save("无计入方", 1000, billType = BILL_TYPE_MUTUAL_TRANSFER, assetsId = 1L, toAssetsId = 2L, interest = 10L, interestReckonType = 0L))
+        assertEquals(null, repo.save("利息超额", 1000, billType = BILL_TYPE_MUTUAL_TRANSFER, assetsId = 1L, toAssetsId = 2L, interest = 1001L, interestReckonType = 2L))
+        val from = repo.save("转出扣息", 1000, billType = BILL_TYPE_CREDIT_REPAYMENT, assetsId = 1L, toAssetsId = 2L, interest = 30L, interestReckonType = 1L)!!
+        assertEquals(30L, from.interest)
+        assertEquals(1L, from.interest_reckon_type)
+        val zero = repo.save("免息", 1000, billType = BILL_TYPE_MUTUAL_TRANSFER, assetsId = 1L, toAssetsId = 2L, interest = 0L, interestReckonType = 2L)!!
+        assertEquals(0L, zero.interest_reckon_type)
+        assertEquals(1L, zero.not_in_budget)
+        val expense = repo.save("支出", 1000, interest = 50L, interestReckonType = 1L)!!
+        assertEquals(0L, expense.interest)
+        assertEquals(0L, expense.interest_reckon_type)
+    }
+
+    @Test
+    fun dateHelpersAlignToGridAndInclusiveWindow() {
+        val startDay = 20261110L
+        val start = ymdToMillis(2026, 11, 10)
+        assertEquals(start, alignFirst(ymdToMillis(2026, 11, 1), startDay, FIXED_DAILY.toLong(), 0L))
+        assertEquals(
+            ymdToMillis(2026, 11, 15),
+            alignFirst(ymdToMillis(2026, 11, 1), startDay, FIXED_WEEKLY.toLong(), 7L),
+        )
+        assertTrue(isDueOn(20261110L, 20261110L, 20261120L))
+        assertTrue(isDueOn(20261120L, 20261110L, 20261120L))
+        assertTrue(!isDueOn(20261121L, 20261110L, 20261120L))
+        assertTrue(isDueOn(20261121L, 20261110L, 0L))
+        assertTrue(!isDueOn(0L, 0L, 0L))
+    }
 }

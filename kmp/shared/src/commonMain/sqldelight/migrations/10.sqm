@@ -1,0 +1,7 @@
+-- v10 -> v11：周期账补齐样本的双账户、币种、起止窗口与利息字段。
+ALTER TABLE fixed_bill ADD COLUMN to_assets_id INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE fixed_bill ADD COLUMN currency TEXT NOT NULL DEFAULT 'CNY';
+ALTER TABLE fixed_bill ADD COLUMN start_date INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE fixed_bill ADD COLUMN end_date INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE fixed_bill ADD COLUMN interest INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE fixed_bill ADD COLUMN interest_reckon_type INTEGER NOT NULL DEFAULT 0;

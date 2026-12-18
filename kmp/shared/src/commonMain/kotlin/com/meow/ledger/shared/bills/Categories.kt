@@ -21,10 +21,13 @@ val DEFAULT_CATEGORIES: List<Triple<Long, Long, String>> = listOf(
     Triple(104, TYPE_INCOME, "其他收入"),
 )
 
-/** 分类表为空时写入内置分类。用户改过的分类不会被覆盖。 */
+/** 只补缺失的内置分类；现有分类（含用户自定义）不覆盖。 */
 fun seedCategoriesIfEmpty(db: MeowDatabase) {
-    if (db.categoryQueries.selectByType(TYPE_EXPENSE).executeAsList().isNotEmpty()) return
+    val existing = (db.categoryQueries.selectAllOfType(TYPE_EXPENSE).executeAsList() +
+        db.categoryQueries.selectAllOfType(TYPE_INCOME).executeAsList())
+        .map { it.id to it.member_id }.toSet()
     DEFAULT_CATEGORIES.forEach { (id, type, title) ->
+        if (id to 0L in existing) return@forEach
         db.categoryQueries.upsert(
             Category(
                 id = id, member_id = 0, cate_id = id, type = type, title = title,

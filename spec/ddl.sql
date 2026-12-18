@@ -3,7 +3,7 @@ CREATE TABLE IF NOT EXISTS `bill` (
   `client_id` TEXT NOT NULL,
   `money` REAL NOT NULL,
   `refund_money` REAL NOT NULL DEFAULT 0,
-  `type` INTEGER NOT NULL,                 -- 1支出 2收入 3转账
+  `type` INTEGER NOT NULL,                 -- 1支出 2收入 3旧版互转（只读兼容）5账户互转 9信用还款
   `exchange` REAL NOT NULL,
   `book_id` INTEGER NOT NULL,
   `member_cate_id` INTEGER NOT NULL,
@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS `bill` (
   `interest` REAL NOT NULL DEFAULT 0,
   `interest_reckon_type` INTEGER NOT NULL DEFAULT 0,
   `tag_ids` TEXT,
-  `source` INTEGER NOT NULL DEFAULT 0,    -- 0手工 1通知 2截屏 3OCR 4导入 5周期
+  `source` INTEGER NOT NULL DEFAULT 0,    -- 0手工 1通知 2导入 3周期 4存钱 6截屏 7OCR 9分期
   `import_id` INTEGER NOT NULL DEFAULT 0,
   `repayment_day` INTEGER NOT NULL DEFAULT 0,
   `local_create_time` INTEGER NOT NULL DEFAULT 0,
@@ -34,6 +34,31 @@ CREATE TABLE IF NOT EXISTS `bill` (
 );
 CREATE INDEX IF NOT EXISTS idx_bill_day ON `bill`(`day`);
 CREATE INDEX IF NOT EXISTS idx_bill_book_day ON `bill`(`book_id`, `day`);
+
+-- 周期账模板：金额与利息均为整数分；日期为 yyyyMMdd，0 表示未设置/永不结束
+CREATE TABLE IF NOT EXISTS `fixed_bill` (
+  `id` TEXT NOT NULL PRIMARY KEY,
+  `member_cate_id` INTEGER NOT NULL DEFAULT 0,
+  `money` INTEGER NOT NULL DEFAULT 0,      -- 分
+  `type` INTEGER NOT NULL DEFAULT 1,       -- 1支出 2收入 5账户互转 9信用还款
+  `fixed_type` INTEGER NOT NULL DEFAULT 0, -- 0每天或工作日 1每周 2每月
+  `fixed_day` INTEGER NOT NULL DEFAULT 1,
+  `book_id` INTEGER NOT NULL DEFAULT 0,
+  `assets_id` INTEGER NOT NULL DEFAULT 0,  -- 支出/5/9 的转出账户，收入的转入账户
+  `to_assets_id` INTEGER NOT NULL DEFAULT 0,
+  `currency` TEXT NOT NULL DEFAULT 'CNY',
+  `desc` TEXT NOT NULL DEFAULT '',
+  `tag_ids` TEXT NOT NULL DEFAULT '',
+  `status` INTEGER NOT NULL DEFAULT 0,
+  `not_in_budget` INTEGER NOT NULL DEFAULT 0,
+  `start_date` INTEGER NOT NULL DEFAULT 0,
+  `end_date` INTEGER NOT NULL DEFAULT 0,
+  `interest` INTEGER NOT NULL DEFAULT 0,   -- 分
+  `interest_reckon_type` INTEGER NOT NULL DEFAULT 0, -- 0无 1出账账户 2入账账户
+  `next_execute_date` INTEGER NOT NULL DEFAULT 0,
+  `create_time` INTEGER NOT NULL DEFAULT 0,
+  `update_time` INTEGER NOT NULL DEFAULT 0
+);
 
 CREATE TABLE IF NOT EXISTS `bill_book` (
   `id` INTEGER NOT NULL, `name` TEXT NOT NULL, `icon_id` INTEGER NOT NULL,

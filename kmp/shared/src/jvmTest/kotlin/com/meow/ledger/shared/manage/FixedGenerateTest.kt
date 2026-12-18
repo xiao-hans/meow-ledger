@@ -151,4 +151,40 @@ class FixedGenerateTest {
         assertTrue(bills.get(0, "fixed-${fb.id}-20240106") == null)
         assertTrue(bills.get(0, "fixed-${fb.id}-20240107") == null)
     }
+
+    @Test
+    fun dualAccountInterestAndWindowReachGeneratedBills() {
+        val (fixed, bills, db) = repo()
+        db.assetQueries.upsert(asset(1, 300000))
+        db.assetQueries.upsert(asset(2, 0))
+        fixed.save(
+            desc = "还款", money = 100000, billType = BILL_TYPE_CREDIT_REPAYMENT,
+            fixedType = FIXED_MONTHLY.toLong(), fixedDay = 5,
+            assetsId = 1L, toAssetsId = 2L, interest = 300L, interestReckonType = INTEREST_FROM,
+            startDate = 20261105L, endDate = 20261205L,
+        )
+        val fb = fixed.all().first()
+        assertEquals(ymdToMillis(2026, 11, 5), fb.next_execute_date)
+        assertEquals(300000L, db.assetQueries.selectOne(1).executeAsOne().balance_cents)
+        assertEquals(2, fixed.generateDueBills(ymdToMillis(2027, 2, 1)))
+        val first = bills.get(0, "fixed-${fb.id}-20261105")!!
+        assertEquals(1L, first.from_assets_id)
+        assertEquals(2L, first.to_assets_id)
+        assertEquals(300L, first.interest)
+        assertEquals(1L, first.interest_reckon_type)
+        assertEquals(101L, first.member_cate_id)
+        assertEquals("CNY", first.currency)
+        assertEquals(99400L, db.assetQueries.selectOne(1).executeAsOne().balance_cents)
+        assertEquals(200000L, db.assetQueries.selectOne(2).executeAsOne().balance_cents)
+        assertTrue(bills.get(0, "fixed-${fb.id}-20270105") == null)
+        assertEquals(0, fixed.generateDueBills(ymdToMillis(2027, 2, 1)))
+    }
+
+    private fun asset(id: Long, balance: Long) = com.meow.ledger.shared.db.Assets(
+        id = id, type_id = 1, type = 1, type_name = "bank", type_title = "储蓄卡",
+        name = "账户$id", desc = "", icon = "", currency = "CNY",
+        create_date = 0, update_date = 0, credit_line = 0, repayment_date = 0,
+        statement_date = 0, is_remind = 0, is_total_assets = 1, is_next_bills = 0,
+        status = 1, balance_cents = balance,
+    )
 }

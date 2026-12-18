@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 
 /**
  * SQLDelight 迁移回归：所有历史安装（v1 / v2 / 由 v1 升上来但没跑过迁移的 v2 /
- * 版本戳 3 但结构漂移的 v3 / 干净 v4）都必须能升到当前 v10，且升级后的表结构与全新安装一致、
+ * 版本戳 3 但结构漂移的 v3 / 干净 v4、v9）都必须能升到当前 v11，且升级后的表结构与全新安装一致、
  * 核心账单数据不丢。
  *
  * 版本口径（来自 git 历史，口径见各 fixture 头注释）：
@@ -26,12 +26,13 @@ import kotlin.test.assertTrue
  *  - v7 = 6.sqm 落地后的 .sq（38 表，周期编码对齐样本，version = 7）
  *  - v8 = 7.sqm 落地后的 .sq（38 表，bill.source 对齐样本枚举，version = 8）
  *  - v9 = 8.sqm 落地后的 .sq（38 表，存钱计划五类模板列与分期状态码对齐样本，version = 9）
- *  - v10 = 当前 .sq（39 表，新增独立记账提醒，version = 10）
+ *  - v10 = 9.sqm 落地后的 .sq（39 表，新增独立记账提醒，version = 10）
+ *  - v11 = 10.sqm 落地后的 .sq（39 表不变，fixed_bill 补双账户/币种/起止窗口/利息，version = 11）
  *
  * SQLDelight 的 N.sqm = 「从版本 N 升到 N+1」，因此 1.sqm 在 1→2 / 1→5 跑，
  * 2.sqm 在 2→3 / 1→6 跑，3.sqm 在 3→4 / 1→6 / 2→6 跑，4.sqm 在 4→5 / *→6 跑，
  * 5.sqm 在 5→6 / *→6 跑，6.sqm 在 6→7 / *→7 跑，7.sqm 在 7→8 / *→8 跑，
- * 8.sqm 在 8→9 跑，9.sqm 在 9→10 跑。migrate(x, 10) 会把这一路上所有适用的脚本按序执行。
+ * 8.sqm 在 8→9 跑，9.sqm 在 9→10 跑，10.sqm 在 10→11 跑。migrate(x, 11) 会把这一路上所有适用的脚本按序执行。
  */
 class MigrationTest {
 
@@ -151,7 +152,7 @@ class MigrationTest {
 
     // ---------------------------------------------------------------- tests
 
-    /** 全新安装的当前 schema（version = 10），作为所有升级路径的对照基准。 */
+    /** 全新安装的当前 schema（version = 11），作为所有升级路径的对照基准。 */
     private fun freshSchema(): JdbcSqliteDriver {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         MeowDatabase.Schema.create(driver)
@@ -162,7 +163,7 @@ class MigrationTest {
         val driver = oldDatabase(fixture)
 
         // (a) 跑迁移；SQLDelight 用显式 oldVersion 参数决定执行哪些 .sqm。
-        MeowDatabase.Schema.migrate(driver, oldVersion.toLong(), 10)
+        MeowDatabase.Schema.migrate(driver, oldVersion.toLong(), 11)
 
         // (b) 升级后的表集合、每张表的列名/类型/默认值/主键，与全新安装一致。
         val expected = schemaSnapshot(freshSchema())
@@ -260,7 +261,7 @@ class MigrationTest {
             0,
         )
 
-        MeowDatabase.Schema.migrate(driver, 3, 10)
+        MeowDatabase.Schema.migrate(driver, 3, 11)
 
         // (a) 结构与全新安装完全一致（含漂移库缺的 10 张表与 3 张旧形表 + ticket_image + qq_session）。
         val expected = schemaSnapshot(freshSchema())
@@ -301,7 +302,7 @@ class MigrationTest {
     @Test
     fun migratedSyncQueueColumnsHaveExpectedTypesAndDefaults() {
         val driver = oldDatabase("v1.sql")
-        MeowDatabase.Schema.migrate(driver, 1, 10)
+        MeowDatabase.Schema.migrate(driver, 1, 11)
         val cols = columns(driver, "sync_queue")
 
         // 7 个补齐的列，类型/默认值逐字对齐 S2.sq。
@@ -328,7 +329,7 @@ class MigrationTest {
             "INSERT INTO sync_queue(id, path, payload, create_time) VALUES ('q1', 'Bills/Create', '{}', 100)",
             0,
         )
-        MeowDatabase.Schema.migrate(driver, 1, 10)
+        MeowDatabase.Schema.migrate(driver, 1, 11)
 
         // 用生成查询读回：能按列名取到，且新列走 DEFAULT，说明行按共有列保留了。
         val row = MeowDatabase(driver).s2Queries
@@ -356,7 +357,7 @@ class MigrationTest {
                 "VALUES ('fb-year', 3, 5000, 1, 3, 6, '旧年周期')",
         ).forEach { executeScript(driver, it) }
 
-        MeowDatabase.Schema.migrate(driver, 6, 10)
+        MeowDatabase.Schema.migrate(driver, 6, 11)
 
         val rows = MeowDatabase(driver).fixedQueries.selectAll().executeAsList().associateBy { it.id }
         // 旧月 1 → 新 2；旧周 2 → 新 1；旧年 3 → 降级为每月 2，天数保留。
@@ -389,7 +390,7 @@ class MigrationTest {
                 0,
             )
         }
-        MeowDatabase.Schema.migrate(driver, 7, 10)
+        MeowDatabase.Schema.migrate(driver, 7, 11)
 
         val rows = MeowDatabase(driver).billQueries.selectAll().executeAsList()
             .filter { it.client_id.startsWith("src-") }
@@ -419,9 +420,9 @@ class MigrationTest {
         executeScript(driver, "INSERT INTO bill_remind(id, title, fixed_bill_id, day, hour) VALUES ('r', '房租', 'rent', 5, 9)")
         assertTrue("member_remind" !in objectNames(driver, "table"))
 
-        MeowDatabase.Schema.migrate(driver, 9, 10)
+        MeowDatabase.Schema.migrate(driver, 9, 11)
 
-        assertEquals(10L, MeowDatabase.Schema.version)
+        assertEquals(11L, MeowDatabase.Schema.version)
         assertEquals(39, objectNames(driver, "table").size)
         assertEquals(schemaSnapshot(freshSchema()), schemaSnapshot(driver))
         assertEquals(
@@ -432,6 +433,29 @@ class MigrationTest {
         assertEquals(1234L, scalarLong(driver, "SELECT money FROM bill WHERE client_id = 'mig-bill'"))
         assertEquals(2500L, scalarLong(driver, "SELECT money FROM fixed_bill WHERE id = 'rent'"))
         assertEquals("房租", scalarString(driver, "SELECT title FROM bill_remind WHERE id = 'r' AND fixed_bill_id = 'rent' AND day = 5 AND hour = 9"))
+    }
+
+    @Test
+    fun migrateV10ToV11_addsFixedBillDualAccountWindowAndInterest_preservesData() {
+        val driver = oldDatabase("v5.sql")
+        MeowDatabase.Schema.migrate(driver, 5, 10)
+        executeScript(driver, "INSERT INTO fixed_bill(id, member_cate_id, money, type, desc) VALUES ('fb-old', 9, 2500, 1, '房租')")
+        executeScript(driver, "INSERT INTO bill(member_id, client_id, money, day, desc) VALUES (0, 'mig-bill', 1234, 20261111, '午餐')")
+
+        MeowDatabase.Schema.migrate(driver, 10, 11)
+
+        assertEquals(11L, MeowDatabase.Schema.version)
+        assertEquals(schemaSnapshot(freshSchema()), schemaSnapshot(driver))
+        val fixed = MeowDatabase(driver).fixedQueries.selectAll().executeAsList().single()
+        assertEquals("fb-old", fixed.id)
+        assertEquals(2500L, fixed.money)
+        assertEquals(0L, fixed.to_assets_id)
+        assertEquals("CNY", fixed.currency)
+        assertEquals(0L, fixed.start_date)
+        assertEquals(0L, fixed.end_date)
+        assertEquals(0L, fixed.interest)
+        assertEquals(0L, fixed.interest_reckon_type)
+        assertEquals(1234L, scalarLong(driver, "SELECT money FROM bill WHERE client_id = 'mig-bill'"))
     }
 
     @Test
@@ -450,7 +474,7 @@ class MigrationTest {
             "INSERT INTO installment_item(id, plan_id, num, status) VALUES ('ii1', 'ip1', 1, 1)",
         ).forEach { executeScript(driver, it) }
 
-        MeowDatabase.Schema.migrate(driver, 8, 10)
+        MeowDatabase.Schema.migrate(driver, 8, 11)
 
         val plans = MeowDatabase(driver).planQueries.selectSavePlans().executeAsList().associateBy { it.id }
         // 旧 0愿望→-1、1目标→3、2定额→2、3自由→4（未知值原样保留）。

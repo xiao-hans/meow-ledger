@@ -76,7 +76,7 @@ class BalanceLedgerTest {
         BillsRepository(d).saveWithBalance(
             bill("t1", TYPE_TRANSFER, 4000, from = 1, to = 2, interest = 100, reckon = 1),
         )
-        assertEquals(5900, balance(d, 1))
+        assertEquals(6000, balance(d, 1))
         assertEquals(4100, balance(d, 2))
     }
 
@@ -89,7 +89,7 @@ class BalanceLedgerTest {
             bill("t1", TYPE_TRANSFER, 4000, from = 1, to = 2, interest = 100, reckon = 2),
         )
         assertEquals(6000, balance(d, 1))
-        assertEquals(4200, balance(d, 2))
+        assertEquals(4100, balance(d, 2))
     }
 
     @Test
@@ -100,6 +100,40 @@ class BalanceLedgerTest {
         BillsRepository(d).saveWithBalance(bill("l1", 13L, 1000, from = 2, to = 1))
         assertEquals(-1000, balance(d, 2))
         assertEquals(1000, balance(d, 1))
+    }
+
+    @Test
+    fun typeFiveAndNineInterestIsACostOnTheSelectedSide() {
+        listOf(5L, 9L).forEach { type ->
+            val d = db()
+            d.assetQueries.upsert(asset(1, 10000))
+            d.assetQueries.upsert(asset(2, 1000))
+            BillsRepository(d).saveWithBalance(bill("t$type", type, 4000, from = 1, to = 2, interest = 100, reckon = 1))
+            assertEquals(5900, balance(d, 1))
+            assertEquals(5000, balance(d, 2))
+        }
+    }
+
+    @Test
+    fun typeEightAndFourteenInterestIsIncomeOnTheSelectedSide() {
+        listOf(8L, 14L).forEach { type ->
+            val d = db()
+            d.assetQueries.upsert(asset(1, 10000))
+            d.assetQueries.upsert(asset(2, 1000))
+            BillsRepository(d).saveWithBalance(bill("t$type", type, 4000, from = 1, to = 2, interest = 100, reckon = 2))
+            assertEquals(6000, balance(d, 1))
+            assertEquals(5100, balance(d, 2))
+        }
+    }
+
+    @Test
+    fun legacyTypeThreeIgnoresInterest() {
+        val d = db()
+        d.assetQueries.upsert(asset(1, 10000))
+        d.assetQueries.upsert(asset(2, 1000))
+        BillsRepository(d).saveWithBalance(bill("legacy", TYPE_TRANSFER, 4000, from = 1, to = 2, interest = 100, reckon = 1))
+        assertEquals(6000, balance(d, 1))
+        assertEquals(5000, balance(d, 2))
     }
 
     @Test

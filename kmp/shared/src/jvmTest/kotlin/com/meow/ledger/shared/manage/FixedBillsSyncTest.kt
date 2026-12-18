@@ -58,6 +58,27 @@ class FixedBillsSyncTest {
     }
 
     @Test
+    fun dualAccountPayloadUsesSampleNamesYuanAndOptionalEndDate() {
+        val (repo, db, _) = setup()
+        repo.save(
+            "还款", 100000, billType = BILL_TYPE_CREDIT_REPAYMENT,
+            assetsId = 3L, toAssetsId = 4L, interest = 250L, interestReckonType = 2L,
+            startDate = 20261105L, endDate = 20261205L,
+        )
+        val payload = pending(db).single().payload
+        assertTrue(payload.contains("\"billType\":\"9\""))
+        assertTrue(payload.contains("\"fromFundAccountId\":\"3\""))
+        assertTrue(payload.contains("\"toFundAccountId\":\"4\""))
+        assertTrue(payload.contains("\"money\":\"1000\""))
+        assertTrue(payload.contains("\"interest\":\"2.5\""))
+        assertTrue(payload.contains("\"interestReckonType\":\"2\""))
+        assertTrue(payload.contains("\"currency\":\"CNY\""))
+        assertTrue(payload.contains("\"startDate\":\"2026-11-05\""))
+        assertTrue(payload.contains("\"endDate\":\"2026-12-05\""))
+        assertTrue(payload.contains("\"notInBudget\":\"true\""))
+    }
+
+    @Test
     fun deleteEnqueuesDeleteFixedBill() {
         val (repo, db, _) = setup()
         val created = repo.save("房租", 350000L)!!
