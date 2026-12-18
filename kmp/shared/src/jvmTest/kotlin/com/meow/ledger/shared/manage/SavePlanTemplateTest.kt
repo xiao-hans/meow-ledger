@@ -93,4 +93,17 @@ class SavePlanTemplateTest {
         assertEquals(1L, nextSaveNum(setOf(2L, 3L)))
         assertEquals(4L, nextSaveNum(setOf(1L, 2L, 3L)))
     }
+
+    @Test
+    fun effectivePeriodsFallsBackForLegacyRows() {
+        // 老库升级后的存量行 periods = 0，按模板与周期回退。
+        assertEquals(365L, effectivePlanPeriods(PLAN_TYPE_DAY365, PLAN_CYCLE_DAY, 0L))
+        assertEquals(12L, effectivePlanPeriods(PLAN_TYPE_MONTH12, PLAN_CYCLE_NONE, 0L))
+        assertEquals(52L, effectivePlanPeriods(PLAN_TYPE_FIXED, PLAN_CYCLE_WEEK, 0L))
+        // 模板本身不按周期算期数时，退回已打卡期数。
+        assertEquals(7L, effectivePlanPeriods(PLAN_TYPE_FLEXIBLE, PLAN_CYCLE_NONE, 0L, savedItemCount = 7))
+        assertEquals(0L, effectivePlanPeriods(PLAN_TYPE_ARBITRARY, PLAN_CYCLE_NONE, 0L))
+        // 已写入的期数优先。
+        assertEquals(10L, effectivePlanPeriods(PLAN_TYPE_FLEXIBLE, PLAN_CYCLE_NONE, 10L, savedItemCount = 3))
+    }
 }

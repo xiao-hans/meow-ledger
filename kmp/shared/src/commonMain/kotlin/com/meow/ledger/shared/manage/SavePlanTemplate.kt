@@ -79,6 +79,21 @@ fun defaultPeriods(
         }
     }
 
+/**
+ * 存钱计划实际期数：新建时写入的 `save_plan.periods` 优先；
+ * 老库升级后的行是 0，此时按模板与周期回退推断，仍算不出就退回已打卡期数。
+ */
+fun effectivePlanPeriods(
+    type: Long,
+    cycle: Long,
+    storedPeriods: Long,
+    savedItemCount: Int = 0,
+): Long {
+    if (storedPeriods > 0L) return storedPeriods
+    val fallback = defaultPeriods(type, cycle)
+    return if (fallback > 0L) fallback else savedItemCount.toLong()
+}
+
 /** 每格金额：365 天模板按 num 等差递增，其余模板每格固定。 */
 fun cellAmountCents(
     type: Long,

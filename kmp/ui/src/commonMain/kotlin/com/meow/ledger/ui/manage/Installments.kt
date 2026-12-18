@@ -327,7 +327,8 @@ internal fun InstallmentDetail(
             if (plan.status == INSTALLMENT_ACTIVE) {
                 Box(Modifier.fillMaxWidth()) {
                     ActionButton("补齐到期账单", true) {
-                        val created = repo.generateDueInstallments()
+                        // 只补当前这一笔分期的到期账单，计数不掺其它进行中计划。
+                        val created = repo.generateDueInstallments(planId = plan.id)
                         if (created > 0) onLedgerChanged()
                         generatedMessage = if (created > 0) "已补生成 $created 张到期账单" else "没有需要补出的到期账单"
                         version++

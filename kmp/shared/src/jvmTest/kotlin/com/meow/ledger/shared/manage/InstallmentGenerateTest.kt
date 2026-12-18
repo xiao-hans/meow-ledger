@@ -159,4 +159,72 @@ class InstallmentGenerateTest {
         assertEquals(plan.id, settlement.installment_plan_id)
         assertEquals(f.otherAssetId, settlement.from_assets_id)
     }
+
+    @Test
+    fun generateDueInstallmentsCanBeScopedToOnePlan() {
+        val f = setup()
+        val phone = f.repo.createInstallment(
+            "手机",
+            9_000,
+            count = 3,
+            deductionAssetId = f.assetId,
+            startDate = dayToMillis(20270101),
+        )
+        val laptop = f.repo.createInstallment(
+            "电脑",
+            6_000,
+            count = 3,
+            deductionAssetId = f.assetId,
+            startDate = dayToMillis(20270101),
+        )
+
+        // 2027-01-01 当天只有第 1 期到期，统计不应该掺另一笔计划。
+        assertEquals(1, f.repo.generateDueInstallments(nowMillis = dayToMillis(20270101), planId = phone.id))
+        assertEquals(phone.id, bills(f).single().installment_plan_id)
+        assertEquals(0L, f.repo.installment(laptop.id)!!.executed_count)
+
+        assertEquals(1, f.repo.generateDueInstallments(nowMillis = dayToMillis(20270101), planId = laptop.id))
+        assertEquals(setOf(phone.id, laptop.id), bills(f).map { it.installment_plan_id }.toSet())
+        assertEquals(1L, f.repo.installment(phone.id)!!.executed_count)
+        assertEquals(1L, f.repo.installment(laptop.id)!!.executed_count)
+    }
+
+    @Test
+    fun pastStartDateIsNotSilentlyMarkedExecuted() {
+        val f = setup()
+        val plan = f.repo.createInstallment(
+            "补记手机",
+            9_000,
+            count = 3,
+            deductionAssetId = f.assetId,
+            startDate = dayToMillis(20260101),
+        )
+        val saved = f.repo.installment(plan.id)!!
+        assertEquals(0L, saved.executed_count)
+        assertTrue(f.repo.installmentItems(plan.id).all { it.status == 0L })
+        assertEquals(0, bills(f).size)
+        assertEquals(9_000L, saved.remaining_money)
+        assertEquals(dayToMillis(20260101), saved.next_execute_date)
+    }
+
+    @Test
+    fun createWithGenerateFlagBillsDuePeriodsImmediately() {
+        val f = setup()
+        val plan = f.repo.createInstallment(
+            "补记手机",
+            9_000,
+            count = 3,
+            deductionAssetId = f.assetId,
+            startDate = dayToMillis(20260101),
+            generateExecutedBill = true,
+        )
+        val all = bills(f)
+        assertEquals(3, all.size)
+        assertTrue(all.all { it.installment_plan_id == plan.id && it.source == SOURCE_INSTALLMENT })
+        assertEquals(setOf("inst-${plan.id}-1", "inst-${plan.id}-2", "inst-${plan.id}-3"), all.map { it.client_id }.toSet())
+        assertEquals(3L, plan.executed_count)
+        assertEquals(INSTALLMENT_FINISHED, plan.status)
+        assertEquals(0L, plan.remaining_money)
+        assertTrue(f.repo.installmentItems(plan.id).all { it.status == 1L })
+    }
 }

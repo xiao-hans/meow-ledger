@@ -173,7 +173,8 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         val (firstPrincipal, basePrincipal) = principalSplit(money, periods)
         val interests = interestSplit(interest, periods, interestWay, remainderWay)
         val schedule = installmentSchedule(planStart, periods.toLong())
-        val todayEnd = dayToMillis(com.meow.ledger.shared.stats.todayAsDay()) + 86_400_000L - 1L
+        // 建单时每一期都记为未还：到期账单只能由 generateDueInstallments 出账，
+        // 不再把到期期数静默标成已还（旧行为会首期不出账却计入已执行）。
         val items = List(periods) { index ->
             val execute = schedule[index]
             Installment_item(
@@ -182,15 +183,14 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
                 num = (index + 1).toLong(),
                 money = if (index == 0) firstPrincipal else basePrincipal,
                 interest = interests[index],
-                status = if (execute <= todayEnd) 1L else 0L,
+                status = 0L,
                 execute_date = execute,
             )
         }
-        val executed = items.filter { it.status == 1L }
-        val doneCount = executed.size.toLong()
-        val remainingMoney = money - executed.sumOf { it.money }
-        val remainingInterest = interest - executed.sumOf { it.interest }
-        val nextExecute = items.firstOrNull { it.status == 0L }?.execute_date ?: 0L
+        val doneCount = 0L
+        val remainingMoney = money
+        val remainingInterest = interest
+        val nextExecute = items.firstOrNull { it.execute_date > 0L }?.execute_date ?: 0L
         val row = Installment_plan(
             id = newId("i"),
             member_id = LOCAL_MEMBER_ID,
@@ -222,7 +222,9 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
             storedItems.forEach { db.planQueries.upsertInstallmentItem(it) }
         }
         enqueueCreateInstallment(row, storedItems, generateExecutedBill)
-        return row
+        // 勾选「同时生成已执行账单」时把到期期数真正出账，不再只改期状态。
+        if (generateExecutedBill) generateDueInstallments(nowMillis = now, planId = row.id)
+        return installment(row.id) ?: row
     }
 
     /**
@@ -230,9 +232,15 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
      * client_id 固定为 inst-<planId>-<num>，重复调用不会重复出账；只处理进行中的计划。
      * 返回本次新生成的账单条数。
      */
-    fun generateDueInstallments(nowMillis: Long = currentTimeMillis()): Int {
+    fun generateDueInstallments(
+        nowMillis: Long = currentTimeMillis(),
+        /** 只补这一个计划的到期账单；空串表示全部进行中计划。 */
+        planId: String = "",
+    ): Int {
         var created = 0
-        installments().filter { it.status == INSTALLMENT_ACTIVE }.forEach { seed ->
+        installments()
+            .filter { it.status == INSTALLMENT_ACTIVE && (planId.isEmpty() || it.id == planId) }
+            .forEach { seed ->
             while (true) {
                 val plan = installment(seed.id) ?: break
                 if (plan.status != INSTALLMENT_ACTIVE) break

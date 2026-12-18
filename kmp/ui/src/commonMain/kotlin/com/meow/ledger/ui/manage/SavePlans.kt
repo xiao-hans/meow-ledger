@@ -51,6 +51,7 @@ import com.meow.ledger.shared.manage.cellAmountCents
 import com.meow.ledger.shared.manage.dayToMillis
 import com.meow.ledger.shared.manage.defaultCycleMoneyCents
 import com.meow.ledger.shared.manage.defaultPeriods
+import com.meow.ledger.shared.manage.effectivePlanPeriods
 import com.meow.ledger.shared.manage.planMoneyCents
 import com.meow.ledger.shared.manage.saveTemplateName
 import com.meow.ledger.shared.stats.validStatsDay
@@ -172,7 +173,13 @@ internal fun SavePlanEdit(repo: PlanRepository, id: String, onBack: () -> Unit) 
         mutableStateOf(existing?.cycle_money?.let { if (it > 0L) centsToYuan(it) else "" } ?: centsToYuan(seedCm))
     }
     var periods by rememberSaveable(id) {
-        mutableStateOf(existing?.periods?.let { if (it > 0L) it.toString() else "" } ?: seedPeriods.toString())
+        // 老库升级的存量计划 periods 为 0，按模板与周期回退，编辑页不再总是空白。
+        mutableStateOf(
+            existing?.let {
+                val eff = effectivePlanPeriods(it.type_id, it.plan_cycle, it.periods)
+                if (eff > 0L) eff.toString() else ""
+            } ?: seedPeriods.toString(),
+        )
     }
     var money by rememberSaveable(id) {
         mutableStateOf(existing?.let { centsToYuan(it.target_money) } ?: centsToYuan(seedMoney))
@@ -402,6 +409,8 @@ internal fun SavePlanDetail(
     val assets = remember { repo.assets() }
     if (plan == null) { Missing("计划不存在", onBack); return }
     val items = remember(version) { repo.saveItems(id) }
+    // 期数为 0 的存量计划按模板与周期回退，否则老库永远看不到打卡网格。
+    val gridPeriods = effectivePlanPeriods(plan.type_id, plan.plan_cycle, plan.periods, items.size)
     Column(Modifier.fillMaxSize().background(palette.appBg)) {
         BackHeader(plan.name, onBack)
         Column(
@@ -409,9 +418,10 @@ internal fun SavePlanDetail(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             GlassCard { SavePlanSummary(plan) }
-            if (plan.periods > 0L) {
+            if (gridPeriods > 0L) {
                 SaveCheckinGrid(
                     plan = plan,
+                    periods = gridPeriods,
                     items = items,
                     onSaved = { item -> dangerItemId = item.id },
                     onUnsaved = { num, amount ->
@@ -539,6 +549,7 @@ internal fun SavePlanDetail(
 @Composable
 private fun SaveCheckinGrid(
     plan: Save_plan,
+    periods: Long,
     items: List<Save_plan_item>,
     onSaved: (Save_plan_item) -> Unit,
     onUnsaved: (num: Long, amountCents: Long) -> Unit,
@@ -546,8 +557,8 @@ private fun SaveCheckinGrid(
 ) {
     val palette = LocalPalette.current
     val savedByNum = items.associateBy { it.num }
-    val total = plan.periods.coerceIn(1L, 1000L).toInt()
-    Text("打卡（共 ${plan.periods} 期，已存 ${items.size} 期）", color = palette.textSecondary, fontSize = 12.sp)
+    val total = periods.coerceIn(1L, 1000L).toInt()
+    Text("打卡（共 $periods 期，已存 ${items.size} 期）", color = palette.textSecondary, fontSize = 12.sp)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         (1..total).chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
