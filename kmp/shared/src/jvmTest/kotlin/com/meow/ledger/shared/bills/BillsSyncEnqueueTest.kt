@@ -92,7 +92,7 @@ class BillsSyncEnqueueTest {
         // 与 saveWithBalance 同形状的完整 Items<BillItem>，不能只带 memberCateId。
         assertTrue(rows.all { it.payload.contains("items") })
         assertTrue(rows.all { it.payload.contains("clientId") && it.payload.contains("money") })
-        assertTrue(rows.all { it.payload.contains("billType") && it.payload.contains("billBookId") })
+        assertTrue(rows.all { it.payload.contains("type") && it.payload.contains("billsBookId") })
         assertTrue(rows.all { it.payload.contains("memberCateId") && it.payload.contains("7") })
         assertEquals(setOf("a", "b"), rows.map { it.client_id }.toSet())
         assertEquals(2, engine!!.pendingCount())

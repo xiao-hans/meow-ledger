@@ -5,6 +5,7 @@ import com.meow.ledger.shared.bills.TYPE_INCOME
 import com.meow.ledger.shared.bills.TYPE_TRANSFER
 import com.meow.ledger.shared.bills.BillsRepository
 import com.meow.ledger.shared.bills.centsToYuan
+import com.meow.ledger.shared.bills.sampleTagIds
 import com.meow.ledger.shared.bills.toCents
 import com.meow.ledger.shared.db.Auto_event
 import com.meow.ledger.shared.db.Bill
@@ -423,7 +424,7 @@ class AutoRepository(private val db: MeowDatabase, private val sync: SyncEngine?
                     put("money", centsToYuan(bill.money))
                     put("notInBudget", if (bill.not_in_budget == 1L) "true" else "false")
                     put("source", bill.source.toString())
-                    put("tagIds", bill.tag_ids)
+                    put("tagIds", sampleTagIds(bill.tag_ids))
                     putJsonArray("tags") {
                         bill.tag_ids.split(',')
                             .map { it.trim() }

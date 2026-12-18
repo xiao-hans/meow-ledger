@@ -6,6 +6,7 @@ import com.meow.ledger.shared.manage.AccountRepository
 import com.meow.ledger.shared.manage.TagRepository
 import com.meow.ledger.shared.network.SyncEngine
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -99,34 +100,10 @@ class BillsRepository(private val db: MeowDatabase, private val sync: SyncEngine
         engine.enqueue(path, "POST", billItemPayload(bill), bill.client_id)
     }
 
-    /** 一笔完整 BillItem 的 `{"items":[...]}` 请求体；字段名与样本 BillItem 一致。 */
-    private fun billItemPayload(bill: Bill): JsonObject = buildJsonObject {
-        putJsonArray("items") {
-            add(buildJsonObject {
-                put("memberId", bill.member_id.toString())
-                put("clientId", bill.client_id)
-                put("money", bill.money.toString())
-                put("billType", bill.type.toString())
-                put("day", bill.day.toString())
-                put("desc", bill.desc)
-                put("memberCateId", bill.member_cate_id.toString())
-                put("billBookId", bill.book_id.toString())
-            })
-        }
-    }
-
-    /** `Items<BillDelInfo>` 口径：删除只带幂等键。 */
-    private fun enqueueBillDelete(memberId: Long, clientId: String) {
+    /** `Items<BillDelInfo>` 口径：删除只带账本 id 与幂等键，按 clientId 入队。 */
+    private fun enqueueBillDelete(bookId: Long, clientId: String) {
         val engine = sync ?: return
-        val payload = buildJsonObject {
-            putJsonArray("items") {
-                add(buildJsonObject {
-                    put("memberId", memberId.toString())
-                    put("clientId", clientId)
-                })
-            }
-        }
-        engine.enqueue("Bills/Delete", "POST", payload, clientId)
+        engine.enqueue("Bills/Delete", "POST", billDeletePayload(bookId, clientId), clientId)
     }
 
     /** 删一笔并回滚资产余额，与 [saveWithBalance] 对称。 */
@@ -136,12 +113,13 @@ class BillsRepository(private val db: MeowDatabase, private val sync: SyncEngine
             db.billQueries.deleteOne(memberId, clientId)
             applyAssetDeltas(db, bill, sign = -1L)
         }
-        enqueueBillDelete(memberId, clientId)
+        enqueueBillDelete(bill.book_id, clientId)
     }
 
     fun delete(memberId: Long, clientId: String) {
+        val bookId = db.billQueries.selectOne(memberId, clientId).executeAsOneOrNull()?.book_id ?: 0L
         db.billQueries.deleteOne(memberId, clientId)
-        enqueueBillDelete(memberId, clientId)
+        enqueueBillDelete(bookId, clientId)
     }
 
     /**
@@ -244,6 +222,56 @@ class BillsRepository(private val db: MeowDatabase, private val sync: SyncEngine
     /** 带图片的账单数。 */
     fun hasPicCount(): Int =
         db.billQueries.selectAll().executeAsList().count { it.images.isNotBlank() }
+}
+
+/** 样本 Bill.getTagIdsString()：空返回 null，非空返回 `,1,2,`（首尾带逗号）。 */
+internal fun sampleTagIds(raw: String): String {
+    val text = raw.trim()
+    return if (text.isEmpty()) "" else ",$text,"
+}
+
+private fun boolText(value: Boolean): String = if (value) "true" else "false"
+
+/**
+ * 一笔完整 BillItem 的 `{"items":[...]}` 请求体；字段名与样本 BillItem 的 20 个字段一一对应。
+ * 金额从整数分换算成元字符串；exchange 语义未定义（全仓恒为 0），原样透传。
+ * 所有数值都以 JsonPrimitive(String) 发送，与 Plans.kt / Auto.kt 的既有口径一致。
+ */
+internal fun billItemPayload(bill: Bill): JsonObject = buildJsonObject {
+    putJsonArray("items") {
+        add(buildJsonObject {
+            put("clientId", JsonPrimitive(bill.client_id))
+            put("money", JsonPrimitive(centsToYuan(bill.money)))
+            put("type", JsonPrimitive(bill.type.toString()))
+            put("exchange", JsonPrimitive(bill.exchange.toString()))
+            put("billsBookId", JsonPrimitive(bill.book_id.toString()))
+            put("memberCateId", JsonPrimitive(bill.member_cate_id.toString()))
+            put("currency", JsonPrimitive(bill.currency))
+            put("day", JsonPrimitive(bill.day.toString()))
+            put("desc", JsonPrimitive(bill.desc))
+            put("notInBudget", JsonPrimitive(boolText(bill.not_in_budget == 1L)))
+            put("images", JsonPrimitive(bill.images))
+            put("fromFundAccountId", JsonPrimitive(bill.from_assets_id.toString()))
+            put("toFundAccountId", JsonPrimitive(bill.to_assets_id.toString()))
+            put("interest", JsonPrimitive(centsToYuan(bill.interest)))
+            put("interestReckonType", JsonPrimitive(bill.interest_reckon_type.toString()))
+            put("tagIds", JsonPrimitive(sampleTagIds(bill.tag_ids)))
+            put("source", JsonPrimitive(bill.source.toString()))
+            put("repaymentDay", JsonPrimitive(bill.repayment_day.toString()))
+            put("localCreateTime", JsonPrimitive(bill.local_create_time.toString()))
+            put("localUpdateTime", JsonPrimitive(bill.local_update_time.toString()))
+        })
+    }
+}
+
+/** `Items<BillDelInfo>`：`BillDelInfo` 只有 billsBookId + clientId，没有 memberId。 */
+internal fun billDeletePayload(bookId: Long, clientId: String): JsonObject = buildJsonObject {
+    putJsonArray("items") {
+        add(buildJsonObject {
+            put("billsBookId", JsonPrimitive(bookId.toString()))
+            put("clientId", JsonPrimitive(clientId))
+        })
+    }
 }
 
 /** 幂等键：时间戳 + 计数，进程内唯一。 */

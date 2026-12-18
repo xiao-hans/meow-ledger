@@ -89,12 +89,11 @@ class LocalBackendContractTest {
     }
 
     private fun billBody(): JsonObject = buildJsonObject {
-        put("member_id", JsonPrimitive("0"))
         put("items", buildJsonArray {
             add(buildJsonObject {
                 put("clientId", JsonPrimitive("c-1"))
-                put("money", JsonPrimitive("1000"))
-                put("billType", JsonPrimitive("1"))
+                put("money", JsonPrimitive("10"))
+                put("type", JsonPrimitive("1"))
             })
         })
     }
@@ -117,7 +116,7 @@ class LocalBackendContractTest {
         assertEquals("Account/LoginByDevice", backend.seen[0].first)
         val create = backend.seen[1].second!!
         val firstItem = create.getValue("items").jsonArray[0].jsonObject
-        assertEquals("1000", firstItem.getValue("money").jsonPrimitive.content, "整数分金额")
+        assertEquals("10", firstItem.getValue("money").jsonPrimitive.content, "元口径金额")
         assertEquals("c-1", firstItem.getValue("clientId").jsonPrimitive.content, "端侧幂等键")
         assertEquals("1", backend.seen[2].second!!.getValue("pageNum").jsonPrimitive.content)
         assertEquals("2026-11-11", backend.seen[2].second!!.getValue("updateDate").jsonPrimitive.content)

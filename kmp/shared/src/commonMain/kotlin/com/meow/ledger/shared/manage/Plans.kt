@@ -2,6 +2,7 @@ package com.meow.ledger.shared.manage
 
 import com.meow.ledger.shared.auto.billDayOf
 import com.meow.ledger.shared.bills.BillsRepository
+import com.meow.ledger.shared.bills.billDeletePayload
 import com.meow.ledger.shared.bills.TYPE_TRANSFER
 import com.meow.ledger.shared.bills.applyAssetDeltas
 import com.meow.ledger.shared.bills.centsToYuan
@@ -463,15 +464,7 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         }
         if (bill != null) {
             val engine = sync ?: return true
-            val payload = buildJsonObject {
-                putJsonArray("items") {
-                    add(buildJsonObject {
-                        put("memberId", JsonPrimitive(LOCAL_MEMBER_ID.toString()))
-                        put("clientId", JsonPrimitive(clientId))
-                    })
-                }
-            }
-            engine.enqueue("Bills/Delete", "POST", payload, clientId)
+            engine.enqueue("Bills/Delete", "POST", billDeletePayload(bill.book_id, clientId), clientId)
         }
         enqueueWrite(
             path = "SavePlan/UpdateSavePlanItemStatus",
