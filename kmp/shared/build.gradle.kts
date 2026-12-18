@@ -66,8 +66,9 @@ sqldelight {
             // 6：qq_session（QQ 登录会话，见 migrations/5.sqm）。
             // 7：周期编码对齐样本（0=每天/工作日、1=周、2=月，见 migrations/6.sqm）。
             // 8：bill.source 对齐样本 Bill.getSourceStr()（见 migrations/7.sqm）。
+            // 9：存钱计划五类模板列与分期状态码对齐样本（见 migrations/8.sqm）。
             // 此后每次改 .sq 必须同步加 N.sqm 并把 version +1，否则老安装结构漂移、启动即崩。
-            version = 8
+            version = 9
         }
     }
 }

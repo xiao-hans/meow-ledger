@@ -387,6 +387,11 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
             desc = old?.desc ?: "",
             create_time = old?.create_time ?: now,
             update_time = now,
+            plan_cycle = old?.plan_cycle ?: 3,
+            cycle_money = old?.cycle_money ?: 0,
+            start_date = old?.start_date ?: 0,
+            end_date = old?.end_date ?: 0,
+            periods = old?.periods ?: 0,
         )
         db.planQueries.upsertSavePlan(row)
         if (old == null) enqueueCreateSavePlan(row) else enqueueUpdateSavePlan(row)
@@ -440,6 +445,8 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
             remark = remark,
             create_time = now,
             update_time = now,
+            save_date = if (day > 0) day else com.meow.ledger.shared.stats.todayAsDay(),
+            bill_client_id = "",
         )
         db.transaction {
             db.planQueries.upsertSaveItem(item)

@@ -54,7 +54,12 @@ CREATE TABLE save_plan (
   archived INTEGER NOT NULL DEFAULT 0,
   desc TEXT NOT NULL DEFAULT '',
   create_time INTEGER NOT NULL DEFAULT 0,
-  update_time INTEGER NOT NULL DEFAULT 0
+  update_time INTEGER NOT NULL DEFAULT 0,
+  plan_cycle INTEGER NOT NULL DEFAULT 3,
+  cycle_money INTEGER NOT NULL DEFAULT 0,
+  start_date INTEGER NOT NULL DEFAULT 0,
+  end_date INTEGER NOT NULL DEFAULT 0,
+  periods INTEGER NOT NULL DEFAULT 0
 );
 
 selectSavePlans:
@@ -71,7 +76,8 @@ DELETE FROM save_plan WHERE id = :id;
 
 upsertSavePlan:
 INSERT OR REPLACE INTO save_plan(
-  id, name, icon, type_id, target_money, saved_money, status, archived, desc, create_time, update_time
+  id, name, icon, type_id, target_money, saved_money, status, archived, desc, create_time, update_time,
+  plan_cycle, cycle_money, start_date, end_date, periods
 ) VALUES ?;
 
 CREATE TABLE save_plan_item (
@@ -82,7 +88,9 @@ CREATE TABLE save_plan_item (
   status INTEGER NOT NULL DEFAULT 0,
   remark TEXT NOT NULL DEFAULT '',
   create_time INTEGER NOT NULL DEFAULT 0,
-  update_time INTEGER NOT NULL DEFAULT 0
+  update_time INTEGER NOT NULL DEFAULT 0,
+  save_date INTEGER NOT NULL DEFAULT 0,
+  bill_client_id TEXT NOT NULL DEFAULT ''
 );
 
 selectSaveItems:
@@ -95,8 +103,9 @@ deleteSaveItemsOf:
 DELETE FROM save_plan_item WHERE plan_id = :planId;
 
 upsertSaveItem:
-INSERT OR REPLACE INTO save_plan_item(id, plan_id, num, money, status, remark, create_time, update_time)
-VALUES ?;
+INSERT OR REPLACE INTO save_plan_item(
+  id, plan_id, num, money, status, remark, create_time, update_time, save_date, bill_client_id
+) VALUES ?;
 
 -- 分期的每一期。status 0 未还 / 1 已还。
 CREATE TABLE installment_item (
