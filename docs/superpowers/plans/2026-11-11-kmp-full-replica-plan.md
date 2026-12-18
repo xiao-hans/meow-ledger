@@ -224,6 +224,6 @@ ad_free: 不接入广告 SDK，不调用广告请求端点
 | 上报字段、周期账编码与来源枚举对齐（images JSON 数组、CreateSavePlanItem 8 字段、存钱状态入队、18 个 `@Body` wrapper、`6.sqm` 周期编码、`7.sqm` source 枚举、dayToMillis/grantSavePlan） | `d5e040b`、`c360446`、`d2c4ca4`、`9d727e8` | 89 套件 / 616 用例 / 0 失败；`:checkAdDeps :shared:jvmTest :app:assembleDebug` BUILD SUCCESSFUL in 2m 24s，黑名单 32 项未命中 |
 | 存钱模板与打卡、分期到期出账（`8.sqm` schema v9、存钱五模板与 3 列打卡网格、存钱提交字段对齐、分期状态码与到期出账、`generateExecutedBill`、结清 `source=10`） | `bb2eb69`、`669616b`、`eb65896`、`e9b4a0f`、`f6dbae9`、`4571f9f` | 92 套件 / 636 用例 / 0 失败；`:checkAdDeps :shared:jvmTest :app:assembleDebug` BUILD SUCCESSFUL in 1m 49s，黑名单 32 项未命中 |
 | 独立记账提醒（`9.sqm` schema v10、`member_remind` 表、`Reminds.kt` 五条规则与入队、每日提醒调度与续排、路由修复） | `1e7649b` | 93 套件 / 645 用例 / 0 失败；`:checkAdDeps :shared:jvmTest :app:assembleDebug` BUILD SUCCESSFUL in 2m 34s，黑名单 32 项未命中 |
-| 分期建单出账口径与存钱期数回退（建单一律未还、勾选才补出到期账单、`generateDueInstallments(planId)`、`effectivePlanPeriods` 回退） | `待填` | 93 套件 / 649 用例 / 0 失败；`:checkAdDeps :shared:jvmTest :app:assembleDebug` 全绿（`jvmTest` 13s、`assembleDebug` 53s），黑名单 32 项未命中 |
+| 分期建单出账口径与存钱期数回退（建单一律未还、勾选才补出到期账单、`generateDueInstallments(planId)`、`effectivePlanPeriods` 回退） | `d3e07a5` | 93 套件 / 649 用例 / 0 失败；`:checkAdDeps :shared:jvmTest :app:assembleDebug` 全绿（`jvmTest` 13s、`assembleDebug` 53s），黑名单 32 项未命中 |
 
 > 各批次均为编译 + JVM 测试验证；本轮新增页面（资产 / 预算 / OCR / 存钱 / 分期）未上真机，模拟器仪器测试 14 项仅覆盖启动与小组件配置路径。
