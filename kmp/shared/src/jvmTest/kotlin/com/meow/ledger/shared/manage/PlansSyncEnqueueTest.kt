@@ -50,22 +50,38 @@ class PlansSyncEnqueueTest {
     @Test
     fun createSavePlanEnqueuesYuanAmountAndClientId() {
         val fixture = setup()
-        val plan = fixture.repo.saveSavePlan("旅行", 12345, typeId = 2, icon = "star")!!
+        val start = dayToMillis(20260101)
+        val end = dayToMillis(20261231)
+        val plan = fixture.repo.createSavePlan(
+            SavePlanDraft(
+                name = "旅行", icon = "star", planType = PLAN_TYPE_FIXED,
+                planCycle = PLAN_CYCLE_MONTH, cycleMoneyCents = 12345,
+                planMoneyCents = 123450, startDate = start, endDate = end,
+                periods = 10, desc = "攒钱",
+            )
+        )
         val row = fixture.db.pending().single()
         assertEquals("SavePlan/CreateSavePlan", row.path)
         assertEquals("POST", row.method)
         assertEquals("save-plan-${plan.id}", row.client_id)
         val payload = row.payloadObject()
+        assertEquals(
+            setOf(
+                "memberId", "name", "planType", "planMoney", "cycleMoney",
+                "planCycle", "icon", "currency", "startDate", "endDate",
+            ),
+            payload.keys,
+        )
         assertEquals("0", payload.text("memberId"))
         assertEquals("旅行", payload.text("name"))
         assertEquals("2", payload.text("planType"))
-        assertEquals("123.45", payload.text("planMoney"))
-        assertEquals("0", payload.text("cycleMoney"))
-        assertEquals("0", payload.text("planCycle"))
+        assertEquals("1234.5", payload.text("planMoney"))
+        assertEquals("123.45", payload.text("cycleMoney"))
+        assertEquals("2", payload.text("planCycle"))
         assertEquals("star", payload.text("icon"))
         assertEquals("CNY", payload.text("currency"))
-        assertEquals("", payload.text("endDate"))
-        assertTrue(payload.text("startDate").matches(Regex("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}")))
+        assertEquals("2026-01-01 00:00:00", payload.text("startDate"))
+        assertEquals("2026-12-31 00:00:00", payload.text("endDate"))
     }
 
     @Test
@@ -76,15 +92,14 @@ class PlansSyncEnqueueTest {
         val row = fixture.db.pending().last()
         assertEquals("SavePlan/UpdateSavePlan", row.path)
         val payload = row.payloadObject()
-        assertEquals(plan.id, payload.text("id"))
+        assertEquals(setOf("planId", "name", "icon"), payload.keys)
+        assertEquals(plan.id, payload.text("planId"))
         assertEquals("旅行新版", payload.text("name"))
-        assertEquals("200", payload.text("planMoney"))
         assertEquals("heart", payload.text("icon"))
-        assertEquals("1", payload.text("status"))
     }
 
     @Test
-    fun grantSavePlanEnqueuesStatusTwo() {
+    fun grantSavePlanKeepsPlanActive() {
         val fixture = setup()
         val plan = fixture.repo.saveSavePlan("旅行", 10000)!!
         fixture.repo.grantSavePlan(plan.id)
@@ -92,7 +107,7 @@ class PlansSyncEnqueueTest {
         assertEquals("SavePlan/UpdateSavePlanStatus", row.path)
         assertEquals(plan.id, row.payloadObject().text("planId"))
         assertTrue("id" !in row.payloadObject())
-        assertEquals("2", row.payloadObject().text("status"))
+        assertEquals("1", row.payloadObject().text("status"))
     }
 
     @Test
@@ -173,10 +188,8 @@ class PlansSyncEnqueueTest {
         val row = fixture.db.pending().last()
         assertEquals("SavePlan/UpdateSavePlanItem", row.path)
         val payload = row.payloadObject()
-        assertEquals(item.id, payload.text("id"))
-        assertEquals(plan.id, payload.text("planId"))
-        assertEquals("1", payload.text("num"))
-        assertEquals("15", payload.text("saveMoney"))
+        assertEquals(setOf("planItemId", "desc"), payload.keys)
+        assertEquals(item.id, payload.text("planItemId"))
         assertEquals("奖金", payload.text("desc"))
     }
 
@@ -189,9 +202,8 @@ class PlansSyncEnqueueTest {
         val row = fixture.db.pending().last()
         assertEquals("SavePlan/UpdateSavePlanItemStatus", row.path)
         val payload = row.payloadObject()
-        assertEquals(item.id, payload.text("id"))
-        assertEquals(plan.id, payload.text("planId"))
-        assertEquals("0", payload.text("status"))
+        assertEquals(setOf("planItemId"), payload.keys)
+        assertEquals(item.id, payload.text("planItemId"))
     }
 
     @Test
@@ -351,7 +363,7 @@ class PlansSyncEnqueueTest {
         val row = fixture.db.pending().single { it.path == "SavePlan/UpdateSavePlanStatus" }
         val payload = row.payloadObject()
         assertEquals(plan.id, payload.text("planId"))
-        assertEquals("2", payload.text("status"))
+        assertEquals("1", payload.text("status"))
         assertTrue("id" !in payload)
     }
 

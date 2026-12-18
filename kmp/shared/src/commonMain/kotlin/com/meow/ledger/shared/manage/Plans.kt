@@ -36,8 +36,8 @@ const val SAVE_PLAN_ACTIVE = 1L
 /** 计划已达成。 */
 const val SAVE_PLAN_DONE = 2L
 
-/** 愿望清单：type_id = 0 的存钱计划。 */
-const val WISH_TYPE = 0L
+/** 愿望清单哨兵：样本 SaveMoneyPlan.type = -1。 */
+const val WISH_TYPE = -1L
 
 /** 存钱类型，对应 React 的 plan_type 表。 */
 data class PlanType(val id: Long, val name: String)
@@ -50,6 +50,20 @@ val PLAN_TYPES = listOf(
 
 /** 存钱封面，对应 React 的 plan_cover 表。 */
 val PLAN_ICONS = listOf("wallet", "star", "heart", "coin", "book", "note")
+
+/** 新建存钱计划的表单快照：提交成功后由调用方清空草稿。 */
+data class SavePlanDraft(
+    val name: String,
+    val icon: String,
+    val planType: Long,
+    val planCycle: Long,
+    val cycleMoneyCents: Long,
+    val planMoneyCents: Long,
+    val startDate: Long,
+    val endDate: Long,
+    val periods: Long,
+    val desc: String,
+)
 
 /**
  * 本金余数固定并入第 1 期（样本口径），返回 (首期, 其余每期)。
@@ -365,6 +379,32 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
     fun saveItems(planId: String): List<Save_plan_item> =
         db.planQueries.selectSaveItems(planId).executeAsList()
 
+    /** 按模板草稿新建存钱计划：写入五类模板列并入队，返回落库行。 */
+    fun createSavePlan(draft: SavePlanDraft): Save_plan {
+        val now = currentTimeMillis()
+        val row = Save_plan(
+            id = newId("s"),
+            name = draft.name.ifBlank { "存钱计划" },
+            icon = draft.icon.ifBlank { "wallet" },
+            type_id = draft.planType,
+            target_money = draft.planMoneyCents,
+            saved_money = 0,
+            status = SAVE_PLAN_ACTIVE,
+            archived = 0,
+            desc = draft.desc.trim(),
+            create_time = now,
+            update_time = now,
+            plan_cycle = draft.planCycle,
+            cycle_money = draft.cycleMoneyCents,
+            start_date = draft.startDate,
+            end_date = draft.endDate,
+            periods = draft.periods,
+        )
+        db.planQueries.upsertSavePlan(row)
+        enqueueCreateSavePlan(row)
+        return row
+    }
+
     /** 新建或修改存钱计划。修改不存在的计划返回 null。 */
     fun saveSavePlan(
         name: String,
@@ -435,9 +475,10 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
     ): Save_plan_item? {
         val plan = savePlan(planId) ?: return null
         val now = currentTimeMillis()
-        val next = (saveItems(planId).maxOfOrNull { it.num } ?: 0L) + 1
+        val next = nextSaveNum(saveItems(planId).map { it.num }.toSet())
+        val itemId = newId("si")
         val item = Save_plan_item(
-            id = newId("si"),
+            id = itemId,
             plan_id = planId,
             num = next,
             money = cents,
@@ -446,7 +487,7 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
             create_time = now,
             update_time = now,
             save_date = if (day > 0) day else com.meow.ledger.shared.stats.todayAsDay(),
-            bill_client_id = "",
+            bill_client_id = "save-item-$itemId",
         )
         db.transaction {
             db.planQueries.upsertSaveItem(item)
@@ -483,9 +524,8 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         enqueueWrite(
             path = "SavePlan/UpdateSavePlanItemStatus",
             payload = buildJsonObject {
-                put("id", JsonPrimitive(itemId))
-                put("planId", JsonPrimitive(planId))
-                put("status", JsonPrimitive("0"))
+                // 样本 api/c.java:853：取消存入只认 planItemId，不带 status。
+                put("planItemId", JsonPrimitive(itemId))
             },
             clientId = "save-item-$itemId",
         )
@@ -500,10 +540,8 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         enqueueWrite(
             path = "SavePlan/UpdateSavePlanItem",
             payload = buildJsonObject {
-                put("id", JsonPrimitive(itemId))
-                put("planId", JsonPrimitive(planId))
-                put("num", JsonPrimitive(item.num.toString()))
-                put("saveMoney", JsonPrimitive(centsToYuan(item.money)))
+                // 样本 api/c.java:598：改备注只发 planItemId + desc。
+                put("planItemId", JsonPrimitive(itemId))
                 put("desc", JsonPrimitive(remark))
             },
             clientId = "save-item-$itemId",
@@ -566,7 +604,9 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         val old = savePlan(id) ?: return null
         val row = old.copy(status = SAVE_PLAN_DONE, update_time = currentTimeMillis())
         db.planQueries.upsertSavePlan(row)
-        enqueueSavePlanStatus(id, 2)
+        // 样本 UpdateSavePlanStatus：1=进行中、2=已归档。达成不等于归档，
+        // 上报保持「进行中」避免误把计划从进行中列表移走；本地仍标记 SAVE_PLAN_DONE。
+        enqueueSavePlanStatus(id, 1)
         return row
     }
 
@@ -583,12 +623,12 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
                 put("name", JsonPrimitive(row.name))
                 put("planType", JsonPrimitive(row.type_id.toString()))
                 put("planMoney", JsonPrimitive(centsToYuan(row.target_money)))
-                put("cycleMoney", JsonPrimitive("0"))
-                put("planCycle", JsonPrimitive("0"))
+                put("cycleMoney", JsonPrimitive(centsToYuan(row.cycle_money)))
+                put("planCycle", JsonPrimitive(row.plan_cycle.toString()))
                 put("icon", JsonPrimitive(row.icon))
                 put("currency", JsonPrimitive("CNY"))
-                put("startDate", JsonPrimitive(isoDateTime(row.create_time)))
-                put("endDate", JsonPrimitive(""))
+                put("startDate", JsonPrimitive(isoDateTime(row.start_date)))
+                put("endDate", JsonPrimitive(if (row.end_date == 0L) "" else isoDateTime(row.end_date)))
             },
             clientId = "save-plan-${row.id}",
         )
@@ -598,13 +638,10 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         enqueueWrite(
             path = "SavePlan/UpdateSavePlan",
             payload = buildJsonObject {
-                put("id", JsonPrimitive(row.id))
+                // 样本 api/c.java:332-335：改名只发三字段。
+                put("planId", JsonPrimitive(row.id))
                 put("name", JsonPrimitive(row.name))
-                put("planType", JsonPrimitive(row.type_id.toString()))
-                put("planMoney", JsonPrimitive(centsToYuan(row.target_money)))
                 put("icon", JsonPrimitive(row.icon))
-                put("status", JsonPrimitive(row.status.toString()))
-                put("desc", JsonPrimitive(row.desc))
             },
             clientId = "save-plan-${row.id}",
         )
