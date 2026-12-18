@@ -3,6 +3,7 @@ package com.meow.ledger.shared.manage
 import com.meow.ledger.shared.auto.billDayOf
 import com.meow.ledger.shared.bills.BillsRepository
 import com.meow.ledger.shared.bills.billDeletePayload
+import com.meow.ledger.shared.bills.billImagesPayload
 import com.meow.ledger.shared.bills.TYPE_TRANSFER
 import com.meow.ledger.shared.bills.applyAssetDeltas
 import com.meow.ledger.shared.bills.centsToYuan
@@ -396,6 +397,7 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         val old = savePlan(id) ?: return null
         val row = old.copy(archived = 1, update_time = currentTimeMillis())
         db.planQueries.upsertSavePlan(row)
+        enqueueSavePlanStatus(id, 2)
         return row
     }
 
@@ -404,6 +406,7 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         val old = savePlan(id) ?: return null
         val row = old.copy(archived = 0, update_time = currentTimeMillis())
         db.planQueries.upsertSavePlan(row)
+        enqueueSavePlanStatus(id, 1)
         return row
     }
 
@@ -412,6 +415,7 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
             db.planQueries.deleteSaveItemsOf(id)
             db.planQueries.deleteSavePlan(id)
         }
+        enqueueSavePlanStatus(id, 0)
     }
 
     /** 记一笔存入。传入两张不同账户时同步生成一笔转账账单；否则保持纯计划记录。 */
@@ -445,7 +449,7 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
             val bill = saveItemBill(plan.name, clientId, cents, remark, fromAssetId, toAssetId, day, now)
             BillsRepository(db, sync).saveWithBalance(bill)
         }
-        enqueueCreateSavePlanItem(item)
+        enqueueCreateSavePlanItem(item, fromAssetId, toAssetId)
         return item
     }
 
@@ -605,21 +609,36 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         )
     }
 
-    private fun enqueueCreateSavePlanItem(item: Save_plan_item) {
+    private fun enqueueCreateSavePlanItem(
+        item: Save_plan_item,
+        fromAssetId: Long,
+        toAssetId: Long,
+    ) {
         enqueueWrite(
             path = "SavePlan/CreateSavePlanItem",
             payload = buildJsonObject {
-                put("memberId", JsonPrimitive(LOCAL_MEMBER_ID.toString()))
                 put("planId", JsonPrimitive(item.plan_id))
-                put("num", JsonPrimitive(item.num.toString()))
                 put("saveMoney", JsonPrimitive(centsToYuan(item.money)))
+                put("memberId", JsonPrimitive(LOCAL_MEMBER_ID.toString()))
+                put("num", JsonPrimitive(item.num.toString()))
+                put("fromFundAccountId", JsonPrimitive(fromAssetId.toString()))
+                put("toFundAccountId", JsonPrimitive(toAssetId.toString()))
                 put("desc", JsonPrimitive(item.remark))
-                put("type", JsonPrimitive("1"))
                 put("saveDate", JsonPrimitive(isoDateTime(item.create_time)))
-                // 样本 PlanItemEntity 的幂等字段叫 billClientId，不是 clientId。
-                put("billClientId", JsonPrimitive("save-item-${item.id}"))
             },
             clientId = "save-item-${item.id}",
+        )
+    }
+
+    /** 归档 / 恢复 / 删除在样本里都走 UpdateSavePlanStatus，status 2/1/0。 */
+    private fun enqueueSavePlanStatus(id: String, status: Int) {
+        enqueueWrite(
+            path = "SavePlan/UpdateSavePlanStatus",
+            payload = buildJsonObject {
+                put("planId", JsonPrimitive(id))
+                put("status", JsonPrimitive(status.toString()))
+            },
+            clientId = "save-plan-$id",
         )
     }
 
@@ -632,7 +651,7 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
                 put("deductionAccountId", JsonPrimitive(row.deduction_asset_id.toString()))
                 put("desc", JsonPrimitive(row.desc))
                 put("executedCount", JsonPrimitive("0"))
-                put("images", JsonPrimitive(row.images))
+                put("images", billImagesPayload(row.images))
                 put("interest", JsonPrimitive(centsToYuan(row.interest)))
                 put("interestType", JsonPrimitive(row.interest_type.toString()))
                 put("isGenerateExecutedBill", JsonPrimitive(boolText(false)))

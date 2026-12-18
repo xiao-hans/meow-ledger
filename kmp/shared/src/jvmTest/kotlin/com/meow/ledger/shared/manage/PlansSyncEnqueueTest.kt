@@ -95,22 +95,72 @@ class PlansSyncEnqueueTest {
     }
 
     @Test
-    fun addSaveItemEnqueuesCreateWithYuanAndDate() {
+    fun addSaveItemEnqueuesExactlyTheEightSampleFields() {
         val fixture = setup()
         val plan = fixture.repo.saveSavePlan("旅行", 10000)!!
-        val item = fixture.repo.addSaveItem(plan.id, 1500, "工资")!!
-        val row = fixture.db.pending().last()
-        assertEquals("SavePlan/CreateSavePlanItem", row.path)
+        val item = fixture.repo.addSaveItem(plan.id, 1500, "工资", fromAssetId = 7, toAssetId = 9)!!
+        val row = fixture.db.pending().last { it.path == "SavePlan/CreateSavePlanItem" }
         assertEquals("save-item-${item.id}", row.client_id)
         val payload = row.payloadObject()
-        assertEquals("0", payload.text("memberId"))
+        assertEquals(
+            setOf(
+                "planId", "saveMoney", "memberId", "num",
+                "fromFundAccountId", "toFundAccountId", "desc", "saveDate",
+            ),
+            payload.keys,
+        )
         assertEquals(plan.id, payload.text("planId"))
-        assertEquals("1", payload.text("num"))
         assertEquals("15", payload.text("saveMoney"))
+        assertEquals("0", payload.text("memberId"))
+        assertEquals("1", payload.text("num"))
+        assertEquals("7", payload.text("fromFundAccountId"))
+        assertEquals("9", payload.text("toFundAccountId"))
         assertEquals("工资", payload.text("desc"))
-        assertEquals("1", payload.text("type"))
-        assertEquals("save-item-${item.id}", payload.text("billClientId"))
         assertTrue(payload.text("saveDate").matches(Regex("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}")))
+    }
+
+    @Test
+    fun archiveSavePlanEnqueuesStatusTwo() {
+        val fixture = setup()
+        val plan = fixture.repo.saveSavePlan("旅行", 10000)!!
+        fixture.repo.archiveSavePlan(plan.id)
+        val row = fixture.db.pending().last()
+        assertEquals("SavePlan/UpdateSavePlanStatus", row.path)
+        assertEquals("save-plan-${plan.id}", row.client_id)
+        val payload = row.payloadObject()
+        assertEquals(setOf("planId", "status"), payload.keys)
+        assertEquals(plan.id, payload.text("planId"))
+        assertEquals("2", payload.text("status"))
+    }
+
+    @Test
+    fun unarchiveSavePlanEnqueuesStatusOne() {
+        val fixture = setup()
+        val plan = fixture.repo.saveSavePlan("旅行", 10000)!!
+        fixture.repo.archiveSavePlan(plan.id)
+        fixture.repo.unarchiveSavePlan(plan.id)
+        val rows = fixture.db.pending().filter { it.path == "SavePlan/UpdateSavePlanStatus" }
+        assertEquals(2, rows.size)
+        val payload = rows.last().payloadObject()
+        assertEquals(setOf("planId", "status"), payload.keys)
+        assertEquals(plan.id, payload.text("planId"))
+        assertEquals("1", payload.text("status"))
+    }
+
+    @Test
+    fun deleteSavePlanEnqueuesStatusZeroAndRemovesLocalRows() {
+        val fixture = setup()
+        val plan = fixture.repo.saveSavePlan("旅行", 10000)!!
+        fixture.repo.addSaveItem(plan.id, 1500)
+        fixture.repo.deleteSavePlan(plan.id)
+        assertEquals(null, fixture.repo.savePlan(plan.id))
+        assertTrue(fixture.repo.saveItems(plan.id).isEmpty())
+        val rows = fixture.db.pending().filter { it.path == "SavePlan/UpdateSavePlanStatus" }
+        assertEquals(1, rows.size)
+        val payload = rows.single().payloadObject()
+        assertEquals(setOf("planId", "status"), payload.keys)
+        assertEquals(plan.id, payload.text("planId"))
+        assertEquals("0", payload.text("status"))
     }
 
     @Test
@@ -183,7 +233,8 @@ class PlansSyncEnqueueTest {
         assertEquals(listOf("33.34", "33.33", "33.33"), items.map { it.text("money") })
         assertEquals(listOf("0.31", "0", "0"), items.map { it.text("interest") })
         assertTrue(items.all { it.text("isExecuted") == "false" && it.text("executedDate") == "" })
-        payload.filterKeys { it != "items" }.forEach { (_, value) ->
+        assertTrue(payload.getValue("images").jsonArray.isEmpty())
+        payload.filterKeys { it != "items" && it != "images" }.forEach { (_, value) ->
             assertTrue(value is kotlinx.serialization.json.JsonPrimitive)
         }
     }

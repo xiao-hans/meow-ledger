@@ -17,10 +17,11 @@ class BillItemPayloadTest {
         interest: Long = 0,
         tagIds: String = "",
         notInBudget: Long = 0,
+        images: String = "",
     ) = Bill(
         member_id = 0, client_id = "c1", money = money, refund_money = 0, type = TYPE_EXPENSE,
         exchange = 0, book_id = 1, member_cate_id = 1, currency = "CNY", day = 20261101, desc = "备注",
-        not_in_budget = notInBudget, images = "", update_date = 0, create_date = 0, status = 0,
+        not_in_budget = notInBudget, images = images, update_date = 0, create_date = 0, status = 0,
         to_assets_id = 0, from_assets_id = 0, interest = interest, interest_reckon_type = 0, tag_ids = tagIds,
         source = 0, import_id = 0L, repayment_day = 0, local_create_time = 20261101000,
         local_update_time = 20261101000, installment_plan_id = "", installment_num = 0,
@@ -60,6 +61,19 @@ class BillItemPayloadTest {
         assertEquals(",1,2,", itemOf(bill(tagIds = "1,2")).getValue("tagIds").jsonPrimitive.content)
         assertEquals("", itemOf(bill(tagIds = "")).getValue("tagIds").jsonPrimitive.content)
         assertEquals("", sampleTagIds("   "))
+    }
+
+    @Test
+    fun `images are a json array of objects with local only`() {
+        val empty = itemOf(bill()).getValue("images").jsonArray
+        assertTrue(empty.isEmpty())
+
+        val images = itemOf(bill(images = "/sdcard/a.jpg,/sdcard/b.jpg"))
+            .getValue("images").jsonArray.map { it.jsonObject }
+        assertEquals(2, images.size)
+        assertEquals("/sdcard/a.jpg", images[0].getValue("local").jsonPrimitive.content)
+        assertEquals("/sdcard/b.jpg", images[1].getValue("local").jsonPrimitive.content)
+        assertTrue(images.all { it.keys == setOf("local") })
     }
 
     @Test

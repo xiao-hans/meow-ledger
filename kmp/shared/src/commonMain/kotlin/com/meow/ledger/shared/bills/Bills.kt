@@ -5,9 +5,11 @@ import com.meow.ledger.shared.db.MeowDatabase
 import com.meow.ledger.shared.manage.AccountRepository
 import com.meow.ledger.shared.manage.TagRepository
 import com.meow.ledger.shared.network.SyncEngine
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -230,6 +232,17 @@ internal fun sampleTagIds(raw: String): String {
     return if (text.isEmpty()) "" else ",$text,"
 }
 
+/**
+ * 账单图片上报：样本 BillImg 只有 local / url 两个可空 String 字段，
+ * 上报用的 Gson 未开启 serializeNulls，url 为空时整个键被省略，
+ * 因此每个元素只发 {"local": "<路径>"}。
+ */
+internal fun billImagesPayload(images: String): JsonArray = buildJsonArray {
+    images.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { path ->
+        add(buildJsonObject { put("local", JsonPrimitive(path)) })
+    }
+}
+
 private fun boolText(value: Boolean): String = if (value) "true" else "false"
 
 /**
@@ -250,7 +263,7 @@ internal fun billItemPayload(bill: Bill): JsonObject = buildJsonObject {
             put("day", JsonPrimitive(bill.day.toString()))
             put("desc", JsonPrimitive(bill.desc))
             put("notInBudget", JsonPrimitive(boolText(bill.not_in_budget == 1L)))
-            put("images", JsonPrimitive(bill.images))
+            put("images", billImagesPayload(bill.images))
             put("fromFundAccountId", JsonPrimitive(bill.from_assets_id.toString()))
             put("toFundAccountId", JsonPrimitive(bill.to_assets_id.toString()))
             put("interest", JsonPrimitive(centsToYuan(bill.interest)))
