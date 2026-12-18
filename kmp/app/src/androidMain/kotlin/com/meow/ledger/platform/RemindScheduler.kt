@@ -5,22 +5,23 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import com.meow.ledger.shared.db.Bill_remind
-import com.meow.ledger.shared.db.MeowDatabase
 import com.meow.ledger.shared.manage.FixedBillRepository
+import com.meow.ledger.shared.manage.Reminds
+import com.meow.ledger.shared.manage.minutesUntilNextTrigger
+import com.meow.ledger.ui.AppGraph
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 
-/** 把 bill_remind 表排进系统精确闹钟。App 启动与开机广播都会重建。 */
+/** App 启动、开机广播和页面保存共用同一个重排入口。 */
 object RemindScheduler {
     fun scheduleAll(context: Context) {
+        syncMemberReminders(context)
         val manager = context.getSystemService(AlarmManager::class.java) ?: return
         val reminders: List<Bill_remind> = try {
-            val driver = AndroidSqliteDriver(MeowDatabase.Schema, context, "meow_ledger.db")
-            FixedBillRepository(MeowDatabase(driver))
+            FixedBillRepository(AppGraph.database)
                 .reminders()
                 .filter { it.enabled == 1L }
         } catch (t: Throwable) {
@@ -51,4 +52,61 @@ object RemindScheduler {
             }
         }
     }
+
+    fun syncMemberReminders(context: Context) {
+        val manager = context.getSystemService(AlarmManager::class.java) ?: return
+        val prefs = context.getSharedPreferences("member_reminders", Context.MODE_PRIVATE)
+        val previous = prefs.getStringSet("scheduled", emptySet()).orEmpty()
+        val rows = AppGraph.database.memberRemindQueries.selectAllIncludingDeleted().executeAsList()
+        val active = rows.filter { it.status == Reminds.STATUS_ON.toLong() }
+        val activeIds = active.mapTo(mutableSetOf()) { it.id.toString() }
+        // 恢复备份或清空数据后，旧闹钟的 id 可能已不在表中。
+        val cancelled = previous.mapNotNullTo(mutableSetOf()) { it.toLongOrNull() }
+        rows.forEach { if (it.status != Reminds.STATUS_ON.toLong()) cancelled.add(it.id) }
+        active.forEach { cancelled.remove(it.id) }
+        cancelled.forEach { id ->
+            val pending = PendingIntent.getBroadcast(
+                context, memberAlarmId(id), memberIntent(context, id),
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+            )
+            if (pending != null) {
+                manager.cancel(pending)
+                pending.cancel()
+            }
+        }
+
+        val now = LocalDateTime.now().withSecond(0).withNano(0)
+        val nowMinute = now.hour * 60 + now.minute
+        active.forEach { row ->
+            val time = runCatching { LocalTime.parse(row.remind_time) }.getOrNull() ?: return@forEach
+            val minutes = minutesUntilNextTrigger(nowMinute, time.hour, time.minute)
+            val fireAt = now.plusMinutes(minutes.toLong()).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val intent = memberIntent(context, row.id)
+                .putExtra("title", row.title)
+                .putExtra("content", row.content)
+            val pending = PendingIntent.getBroadcast(
+                context, memberAlarmId(row.id), intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && manager.canScheduleExactAlarms()) {
+                try {
+                    manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fireAt, pending)
+                    return@forEach
+                } catch (_: SecurityException) {
+                    // 权限可能在检查与设置之间撤销，继续使用非精确闹钟。
+                }
+            }
+            manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fireAt, pending)
+        }
+        prefs.edit().putStringSet("scheduled", activeIds).apply()
+    }
+
+    internal fun memberAlarmId(id: Long) = 3000 + id.toInt()
+
+    // 系统比较 PendingIntent 时忽略 extras，用独立 action 区分周期账的哈希请求码。
+    private fun memberIntent(context: Context, id: Long) =
+        Intent(context, BillAlarmReceiver::class.java)
+            .setAction("com.meow.ledger.alarm.MEMBER_REMIND")
+            .putExtra("kind", "member_remind")
+            .putExtra("remind_id", id)
 }

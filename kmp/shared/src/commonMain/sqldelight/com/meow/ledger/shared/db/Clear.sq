@@ -41,6 +41,9 @@ deleteAllFixedBills:
 DELETE FROM fixed_bill;
 deleteAllReminds:
 DELETE FROM bill_remind;
+
+deleteMemberRemind:
+DELETE FROM member_remind;
 deleteAllImages:
 DELETE FROM image_info;
 deleteAllWidgetBase:

@@ -1,0 +1,44 @@
+CREATE TABLE member_remind (
+  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  reminder_id INTEGER,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  remind_time TEXT NOT NULL,
+  status INTEGER NOT NULL DEFAULT 0,
+  create_time TEXT NOT NULL DEFAULT '',
+  update_time TEXT NOT NULL DEFAULT ''
+);
+
+selectAll:
+SELECT * FROM member_remind WHERE status != -1 ORDER BY remind_time ASC, id ASC;
+
+selectActive:
+SELECT * FROM member_remind WHERE status = 1 ORDER BY remind_time ASC, id ASC;
+
+selectAllIncludingDeleted:
+SELECT * FROM member_remind ORDER BY id ASC;
+
+selectById:
+SELECT * FROM member_remind WHERE id = ?;
+
+countAll:
+SELECT COUNT(*) FROM member_remind WHERE status != -1;
+
+countActiveAtTime:
+SELECT COUNT(*) FROM member_remind WHERE status = 1 AND remind_time = ? AND id != ?;
+
+insert:
+INSERT INTO member_remind(reminder_id, title, content, remind_time, status, create_time, update_time)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+lastId:
+SELECT last_insert_rowid();
+
+update:
+UPDATE member_remind SET reminder_id = ?, title = ?, content = ?, remind_time = ?, status = ?, update_time = ? WHERE id = ?;
+
+setStatus:
+UPDATE member_remind SET status = ?, update_time = ? WHERE id = ?;
+
+softDelete:
+UPDATE member_remind SET status = -1, update_time = ? WHERE id = ?;

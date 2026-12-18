@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +81,7 @@ import com.meow.ledger.ui.manage.BudgetPage
 import com.meow.ledger.ui.manage.CatalogPage
 import com.meow.ledger.ui.manage.ExchangePage
 import com.meow.ledger.ui.manage.FixedBillsPage
+import com.meow.ledger.ui.manage.RemindScreen
 import com.meow.ledger.ui.manage.HelpPage
 import com.meow.ledger.ui.manage.LockGate
 import com.meow.ledger.ui.manage.MineHome
@@ -205,6 +207,7 @@ private fun MainApp(
     // 上下文引导不持久化「跳过」：本次会话里同一功能不重复弹，下次启动仍可提醒。
     var permissionFeature by remember { mutableStateOf("") }
     val skippedPermissionFeatures = remember { mutableSetOf<String>() }
+    val reminderState = rememberSaveableStateHolder()
 
     /** 只在该功能真有缺失且本机支持的权限时提醒；手工记账永不经过这里。 */
     fun ensureFeaturePermissions(feature: String) {
@@ -233,6 +236,8 @@ private fun MainApp(
     fun clearAndReset() {
         val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
         clearLocalData(AppGraph.database)
+        reminderState.removeState("reminder")
+        AppGraph.permissionHost?.rescheduleReminders()
         // 清库会删掉 user_setting；刚清完不应又弹首次引导，但下次安装/卸载数据后仍按首次处理。
         settings.setFlag(KEY_PERMISSION_INTRO_SHOWN, true)
         val fresh = settings.snapshot()
@@ -298,6 +303,8 @@ private fun MainApp(
             return@MeowTheme
         }
         fun leaveMinePage() {
+            // 恢复备份可能直接替换提醒表，离开时按恢复后的数据重排。
+            if (minePage == "backup") AppGraph.permissionHost?.rescheduleReminders()
             if (selectedBookId != 0L && books.none { it.first == selectedBookId }) {
                 selectedBookId = bookRepository.defaultBookId()
             }
@@ -583,7 +590,11 @@ private fun MainApp(
                             onNotice = { captureNotice = it },
                         )
                     }
-                    else -> if (minePage.isNotEmpty()) {
+                    else -> if (minePage == "reminder") {
+                        reminderState.SaveableStateProvider("reminder") {
+                            RemindScreen(onBack = ::leaveMinePage, onEnabled = { ensureFeaturePermissions("reminder") })
+                        }
+                    } else if (minePage.isNotEmpty()) {
                         MinePages(
                             minePage,
                             settings,
@@ -627,7 +638,6 @@ private fun MainApp(
                                     "auto" -> { tab = 3; autoPage = "" }
                                     "ocr" -> { tab = 3; autoPage = "ocr" }
                                     "report" -> { tab = 2; statsPage = "report" }
-                                    "reminder" -> minePage = "fixed"
                                     else -> minePage = page
                                 }
                             },

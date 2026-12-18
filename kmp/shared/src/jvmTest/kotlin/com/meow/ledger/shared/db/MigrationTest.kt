@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 
 /**
  * SQLDelight 迁移回归：所有历史安装（v1 / v2 / 由 v1 升上来但没跑过迁移的 v2 /
- * 版本戳 3 但结构漂移的 v3 / 干净 v4）都必须能升到当前 v9，且升级后的表结构与全新安装一致、
+ * 版本戳 3 但结构漂移的 v3 / 干净 v4）都必须能升到当前 v10，且升级后的表结构与全新安装一致、
  * 核心账单数据不丢。
  *
  * 版本口径（来自 git 历史，口径见各 fixture 头注释）：
@@ -25,12 +25,13 @@ import kotlin.test.assertTrue
  *  - v6 = 5.sqm 落地后的 .sq（38 表，含 qq_session，version = 6）
  *  - v7 = 6.sqm 落地后的 .sq（38 表，周期编码对齐样本，version = 7）
  *  - v8 = 7.sqm 落地后的 .sq（38 表，bill.source 对齐样本枚举，version = 8）
- *  - v9 = 当前 .sq（38 表，存钱计划五类模板列与分期状态码对齐样本，version = 9）
+ *  - v9 = 8.sqm 落地后的 .sq（38 表，存钱计划五类模板列与分期状态码对齐样本，version = 9）
+ *  - v10 = 当前 .sq（39 表，新增独立记账提醒，version = 10）
  *
  * SQLDelight 的 N.sqm = 「从版本 N 升到 N+1」，因此 1.sqm 在 1→2 / 1→5 跑，
  * 2.sqm 在 2→3 / 1→6 跑，3.sqm 在 3→4 / 1→6 / 2→6 跑，4.sqm 在 4→5 / *→6 跑，
  * 5.sqm 在 5→6 / *→6 跑，6.sqm 在 6→7 / *→7 跑，7.sqm 在 7→8 / *→8 跑，
- * 8.sqm 在 8→9 / *→9 跑。migrate(x, 9) 会把这一路上所有适用的脚本按序执行。
+ * 8.sqm 在 8→9 跑，9.sqm 在 9→10 跑。migrate(x, 10) 会把这一路上所有适用的脚本按序执行。
  */
 class MigrationTest {
 
@@ -150,18 +151,18 @@ class MigrationTest {
 
     // ---------------------------------------------------------------- tests
 
-    /** 全新安装的当前 schema（version = 9），作为所有升级路径的对照基准。 */
+    /** 全新安装的当前 schema（version = 10），作为所有升级路径的对照基准。 */
     private fun freshSchema(): JdbcSqliteDriver {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         MeowDatabase.Schema.create(driver)
         return driver
     }
 
-    private fun assertUpgradesToV9(fixture: String, oldVersion: Int, label: String) {
+    private fun assertUpgradesToV10(fixture: String, oldVersion: Int, label: String) {
         val driver = oldDatabase(fixture)
 
         // (a) 跑迁移；SQLDelight 用显式 oldVersion 参数决定执行哪些 .sqm。
-        MeowDatabase.Schema.migrate(driver, oldVersion.toLong(), 9)
+        MeowDatabase.Schema.migrate(driver, oldVersion.toLong(), 10)
 
         // (b) 升级后的表集合、每张表的列名/类型/默认值/主键，与全新安装一致。
         val expected = schemaSnapshot(freshSchema())
@@ -230,19 +231,19 @@ class MigrationTest {
     }
 
     @Test
-    fun v1UpgradesToV9WithoutCrashAndPreservesData() =
-        assertUpgradesToV9("v1.sql", 1, "v1→v9")
+    fun v1UpgradesToV10WithoutCrashAndPreservesData() =
+        assertUpgradesToV10("v1.sql", 1, "v1→v10")
 
     @Test
-    fun v2UpgradesToV9WithoutCrashAndPreservesData() =
-        assertUpgradesToV9("v2.sql", 2, "v2→v9")
+    fun v2UpgradesToV10WithoutCrashAndPreservesData() =
+        assertUpgradesToV10("v2.sql", 2, "v2→v10")
 
     @Test
-    fun v2UpgradedFromV1WithoutMigrationStillUpgradesToV9() =
-        assertUpgradesToV9("v2_from_v1_no_migration.sql", 2, "v2(由 v1 升级且未跑 1→2)→v9")
+    fun v2UpgradedFromV1WithoutMigrationStillUpgradesToV10() =
+        assertUpgradesToV10("v2_from_v1_no_migration.sql", 2, "v2(由 v1 升级且未跑 1→2)→v10")
 
     @Test
-    fun v3DriftedUpgradesToV9WithoutCrashAndRepairsStructure() {
+    fun v3DriftedUpgradesToV10WithoutCrashAndRepairsStructure() {
         val driver = oldDatabase("v3_drifted.sql")
 
         // 漂移库自带一行旧形 fixed_bill 与一行旧形 bill_remind，验证重建后数据存活。
@@ -259,7 +260,7 @@ class MigrationTest {
             0,
         )
 
-        MeowDatabase.Schema.migrate(driver, 3, 9)
+        MeowDatabase.Schema.migrate(driver, 3, 10)
 
         // (a) 结构与全新安装完全一致（含漂移库缺的 10 张表与 3 张旧形表 + ticket_image + qq_session）。
         val expected = schemaSnapshot(freshSchema())
@@ -290,17 +291,17 @@ class MigrationTest {
     }
 
     @Test
-    fun v4UpgradesToV9AddsTicketImageWithoutLosingData() =
-        assertUpgradesToV9("v4.sql", 4, "v4→v9")
+    fun v4UpgradesToV10AddsTicketImageWithoutLosingData() =
+        assertUpgradesToV10("v4.sql", 4, "v4→v10")
 
     @Test
-    fun v5UpgradesToV9AddsQqSessionWithoutLosingData() =
-        assertUpgradesToV9("v5.sql", 5, "v5→v9")
+    fun v5UpgradesToV10AddsQqSessionWithoutLosingData() =
+        assertUpgradesToV10("v5.sql", 5, "v5→v10")
 
     @Test
     fun migratedSyncQueueColumnsHaveExpectedTypesAndDefaults() {
         val driver = oldDatabase("v1.sql")
-        MeowDatabase.Schema.migrate(driver, 1, 9)
+        MeowDatabase.Schema.migrate(driver, 1, 10)
         val cols = columns(driver, "sync_queue")
 
         // 7 个补齐的列，类型/默认值逐字对齐 S2.sq。
@@ -327,7 +328,7 @@ class MigrationTest {
             "INSERT INTO sync_queue(id, path, payload, create_time) VALUES ('q1', 'Bills/Create', '{}', 100)",
             0,
         )
-        MeowDatabase.Schema.migrate(driver, 1, 9)
+        MeowDatabase.Schema.migrate(driver, 1, 10)
 
         // 用生成查询读回：能按列名取到，且新列走 DEFAULT，说明行按共有列保留了。
         val row = MeowDatabase(driver).s2Queries
@@ -342,7 +343,7 @@ class MigrationTest {
     }
 
     @Test
-    fun v6UpgradesToV8RemapsCycleCodesAndKeepsData() {
+    fun v6UpgradesToV10RemapsCycleCodesAndKeepsData() {
         // v5 fixture 升到 v6 得到 v6 结构，再插入旧编码行验证 migrations/6.sqm。
         val driver = oldDatabase("v5.sql")
         MeowDatabase.Schema.migrate(driver, 5, 6)
@@ -355,7 +356,7 @@ class MigrationTest {
                 "VALUES ('fb-year', 3, 5000, 1, 3, 6, '旧年周期')",
         ).forEach { executeScript(driver, it) }
 
-        MeowDatabase.Schema.migrate(driver, 6, 9)
+        MeowDatabase.Schema.migrate(driver, 6, 10)
 
         val rows = MeowDatabase(driver).fixedQueries.selectAll().executeAsList().associateBy { it.id }
         // 旧月 1 → 新 2；旧周 2 → 新 1；旧年 3 → 降级为每月 2，天数保留。
@@ -368,7 +369,7 @@ class MigrationTest {
 
         // 其它表数据不丢。
         assertEquals("迁移前账单", scalarString(driver, "SELECT desc FROM bill WHERE client_id = 'mig-bill'"))
-        // 结构与全新 v9 一致。
+        // 结构与全新 v10 一致。
         val expected = schemaSnapshot(freshSchema())
         val actual = schemaSnapshot(driver)
         assertEquals(expected.keys.sorted(), actual.keys.sorted())
@@ -376,7 +377,7 @@ class MigrationTest {
     }
 
     @Test
-    fun v7UpgradesToV8RemapsBillSourceAndKeepsData() {
+    fun v7UpgradesToV10RemapsBillSourceAndKeepsData() {
         // v5 fixture 升到 v7 得到 v7 结构，再插入旧 source 编码行验证 migrations/7.sqm。
         val driver = oldDatabase("v5.sql")
         MeowDatabase.Schema.migrate(driver, 5, 7)
@@ -388,7 +389,7 @@ class MigrationTest {
                 0,
             )
         }
-        MeowDatabase.Schema.migrate(driver, 7, 9)
+        MeowDatabase.Schema.migrate(driver, 7, 10)
 
         val rows = MeowDatabase(driver).billQueries.selectAll().executeAsList()
             .filter { it.client_id.startsWith("src-") }
@@ -401,7 +402,7 @@ class MigrationTest {
         assertEquals(2L, rows["src-4"]!!.source)
         assertEquals(3L, rows["src-5"]!!.source)
 
-        // 其它表数据不丢，结构与全新 v9 一致。
+        // 其它表数据不丢，结构与全新 v10 一致。
         assertEquals("迁移前账单", scalarString(driver, "SELECT desc FROM bill WHERE client_id = 'mig-bill'"))
         assertEquals("迁移前账本", scalarString(driver, "SELECT name FROM bill_book WHERE id = 7"))
         val expected = schemaSnapshot(freshSchema())
@@ -411,7 +412,30 @@ class MigrationTest {
     }
 
     @Test
-    fun v8UpgradesToV9AddsTemplateColumnsAndKeepsData() {
+    fun migrateV9ToV10_addsMemberRemind_preservesData() {
+        val driver = oldDatabase("v5.sql")
+        MeowDatabase.Schema.migrate(driver, 5, 9)
+        executeScript(driver, "INSERT INTO fixed_bill(id, money) VALUES ('rent', 2500)")
+        executeScript(driver, "INSERT INTO bill_remind(id, title, fixed_bill_id, day, hour) VALUES ('r', '房租', 'rent', 5, 9)")
+        assertTrue("member_remind" !in objectNames(driver, "table"))
+
+        MeowDatabase.Schema.migrate(driver, 9, 10)
+
+        assertEquals(10L, MeowDatabase.Schema.version)
+        assertEquals(39, objectNames(driver, "table").size)
+        assertEquals(schemaSnapshot(freshSchema()), schemaSnapshot(driver))
+        assertEquals(
+            setOf("id", "reminder_id", "title", "content", "remind_time", "status", "create_time", "update_time"),
+            columns(driver, "member_remind").keys,
+        )
+        assertEquals(0L, scalarLong(driver, "SELECT COUNT(*) FROM member_remind"))
+        assertEquals(1234L, scalarLong(driver, "SELECT money FROM bill WHERE client_id = 'mig-bill'"))
+        assertEquals(2500L, scalarLong(driver, "SELECT money FROM fixed_bill WHERE id = 'rent'"))
+        assertEquals("房租", scalarString(driver, "SELECT title FROM bill_remind WHERE id = 'r' AND fixed_bill_id = 'rent' AND day = 5 AND hour = 9"))
+    }
+
+    @Test
+    fun v8UpgradesToV10AddsTemplateColumnsAndKeepsData() {
         // v5 fixture → v8 得到 v8 结构，再插入旧编码行验证 migrations/8.sqm。
         val driver = oldDatabase("v5.sql")
         MeowDatabase.Schema.migrate(driver, 5, 8)
@@ -426,7 +450,7 @@ class MigrationTest {
             "INSERT INTO installment_item(id, plan_id, num, status) VALUES ('ii1', 'ip1', 1, 1)",
         ).forEach { executeScript(driver, it) }
 
-        MeowDatabase.Schema.migrate(driver, 8, 9)
+        MeowDatabase.Schema.migrate(driver, 8, 10)
 
         val plans = MeowDatabase(driver).planQueries.selectSavePlans().executeAsList().associateBy { it.id }
         // 旧 0愿望→-1、1目标→3、2定额→2、3自由→4（未知值原样保留）。
@@ -450,7 +474,7 @@ class MigrationTest {
         assertEquals(3L, installments["ip1"]!!.status)
         assertEquals(1L, installments["ip2"]!!.status)
 
-        // 其它表数据不丢，结构与全新 v9 一致。
+        // 其它表数据不丢，结构与全新 v10 一致。
         assertEquals("迁移前账单", scalarString(driver, "SELECT desc FROM bill WHERE client_id = 'mig-bill'"))
         assertEquals("迁移前账本", scalarString(driver, "SELECT name FROM bill_book WHERE id = 7"))
         val expected = schemaSnapshot(freshSchema())

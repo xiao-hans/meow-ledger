@@ -3,11 +3,21 @@ package com.meow.ledger.shared.bills
 import com.meow.ledger.shared.db.MeowDatabase
 import com.meow.ledger.shared.manage.AssetRepository
 import com.meow.ledger.shared.manage.BookRepository
+import com.meow.ledger.shared.manage.Reminds
 
 fun ensureLedgerDefaults(db: MeowDatabase) {
     BookRepository(db).ensureDefault()
     AssetRepository(db).ensureDefault()
     seedCategoriesIfEmpty(db)
+    ensureDefaultReminder(db)
+}
+
+internal fun ensureDefaultReminder(db: MeowDatabase) {
+    db.transaction {
+        if (db.memberRemindQueries.countAll().executeAsOne() == 0L) {
+            Reminds(db).create("记账提醒", "今天记账了吗？打开账本记一笔", Reminds.DEFAULT_TIME)
+        }
+    }
 }
 
 /**
@@ -40,6 +50,7 @@ fun clearLocalData(db: MeowDatabase) {
         q.deleteAllRemoteConfig()
         q.deleteAllFixedBills()
         q.deleteAllReminds()
+        q.deleteMemberRemind()
         q.deleteAllImages()
         q.deleteAllWidgetBase()
         q.deleteAllWidgetDesktop()

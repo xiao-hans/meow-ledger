@@ -10,12 +10,31 @@ import android.os.Build
 import android.app.Notification
 import com.meow.ledger.MainActivity
 import com.meow.ledger.R
+import com.meow.ledger.shared.manage.Reminds
+import com.meow.ledger.ui.AppGraph
 
 /** 周期记账与账单提醒的系统通知出口。 */
 class BillAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.getStringExtra("kind") == "member_remind") {
+            val id = intent.getLongExtra("remind_id", -1L)
+            val row = AppGraph.database.memberRemindQueries.selectById(id).executeAsOneOrNull() ?: return
+            if (row.status != Reminds.STATUS_ON.toLong()) return
+            try {
+                if (context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true) {
+                    showNotification(context, RemindScheduler.memberAlarmId(id), row.title, row.content)
+                }
+            } finally {
+                RemindScheduler.syncMemberReminders(context)
+            }
+            return
+        }
         val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifEmpty { "该记一笔了" }
         val body = intent?.getStringExtra(EXTRA_BODY).orEmpty().ifEmpty { "打开账本记录这一笔" }
+        showNotification(context, NOTIFICATION_ID, title, body)
+    }
+
+    private fun showNotification(context: Context, id: Int, title: String, body: String) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(CHANNEL_ID, "账单提醒", NotificationManager.IMPORTANCE_DEFAULT)
@@ -35,7 +54,7 @@ class BillAlarmReceiver : BroadcastReceiver() {
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        manager.notify(NOTIFICATION_ID, notification)
+        manager.notify(id, notification)
     }
 
     companion object {

@@ -3,6 +3,7 @@ package com.meow.ledger.shared.manage
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlCursor
 import app.cash.sqldelight.db.SqlDriver
+import com.meow.ledger.shared.bills.ensureDefaultReminder
 import com.meow.ledger.shared.db.MeowDatabase
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -63,12 +64,14 @@ class BackupRepository(private val db: MeowDatabase, private val driver: SqlDriv
                     val cells = element.jsonArray
                     require(cells.size == columns.size) { "$table 的列数与备份不一致" }
                     val values = columns.mapIndexed { index, column ->
-                        if (column.type == ColumnType.INTEGER) (cells[index].jsonPrimitive.longOrNull ?: 0L).toString()
+                        if (column.name == "reminder_id" && cells[index] is JsonNull) "NULL"
+                        else if (column.type == ColumnType.INTEGER) (cells[index].jsonPrimitive.longOrNull ?: 0L).toString()
                         else "'" + cells[index].jsonPrimitive.contentOrNull.orEmpty().replace("'", "''") + "'"
                     }
                     driver.exec("INSERT OR REPLACE INTO $table (${columns.joinToString(",") { it.name }}) VALUES (${values.joinToString(",")})")
                 }
             }
+            if ("member_remind" !in backup.tables) ensureDefaultReminder(db)
         }
         return RestoreResult(backup.preview(), before)
     }
@@ -83,6 +86,8 @@ class BackupRepository(private val db: MeowDatabase, private val driver: SqlDriv
         require(version == BACKUP_VERSION) { "备份版本不兼容：需要 $BACKUP_VERSION，文件是 $version" }
         val tables = root["tables"]?.jsonObject ?: throw IllegalArgumentException("备份文件缺少数据表")
         TABLES.forEach { (table, columns) ->
+            // v9 及更早版本导出的备份没有独立提醒表。
+            if (table == "member_remind" && table !in tables) return@forEach
             val rows = tables[table] ?: throw IllegalArgumentException("备份文件缺少 $table")
             val first = rows.jsonArray.firstOrNull() ?: return@forEach
             require(first.jsonArray.size == columns.size) { "$table 的列数与当前版本不一致" }
@@ -132,6 +137,7 @@ private val TABLES: List<Pair<String, List<Column>>> = listOf(
     "user_setting" to listOf(C("key"), C("value")),
     "fixed_bill" to listOf(C("id"), C("member_cate_id", I), C("money", I), C("type", I), C("fixed_type", I), C("fixed_day", I), C("book_id", I), C("assets_id", I), C("desc"), C("tag_ids"), C("status", I), C("not_in_budget", I), C("next_execute_date", I), C("create_time", I), C("update_time", I)),
     "bill_remind" to listOf(C("id"), C("title"), C("time"), C("day", I), C("hour", I), C("fixed_bill_id"), C("repeat_type", I), C("enabled", I), C("create_time", I), C("update_time", I)),
+    "member_remind" to listOf(C("id", I), C("reminder_id", I), C("title"), C("content"), C("remind_time"), C("status", I), C("create_time"), C("update_time")),
     "group_vip" to listOf(C("id"), C("show_id"), C("status", I), C("create_time", I)),
     "installment_plan" to listOf(C("id"), C("member_id", I), C("name"), C("deduction_asset_id", I), C("start_date", I), C("money", I), C("total_count", I), C("executed_count", I), C("interest", I), C("interest_type", I), C("remainder_process_type", I), C("remaining_money", I), C("remaining_interest", I), C("next_execute_date", I), C("book_id", I), C("member_cate_id", I), C("not_in_budget", I), C("desc"), C("images"), C("tag_ids"), C("status", I), C("create_time", I), C("update_time", I)),
     "save_plan" to listOf(C("id"), C("name"), C("icon"), C("type_id", I), C("target_money", I), C("saved_money", I), C("status", I), C("archived", I), C("desc"), C("create_time", I), C("update_time", I), C("plan_cycle", I), C("cycle_money", I), C("start_date", I), C("end_date", I), C("periods", I)),

@@ -68,7 +68,7 @@ sqldelight {
             // 8：bill.source 对齐样本 Bill.getSourceStr()（见 migrations/7.sqm）。
             // 9：存钱计划五类模板列与分期状态码对齐样本（见 migrations/8.sqm）。
             // 此后每次改 .sq 必须同步加 N.sqm 并把 version +1，否则老安装结构漂移、启动即崩。
-            version = 9
+            version = 10
         }
     }
 }
