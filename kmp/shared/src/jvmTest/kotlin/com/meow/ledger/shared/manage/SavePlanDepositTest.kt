@@ -143,4 +143,25 @@ class SavePlanDepositTest {
         assertEquals("新备注", fixture.repo.saveItems(plan.id).single { it.id == item.id }.remark)
         assertEquals(false, fixture.repo.updateSaveItemRemark(plan.id, "missing", "无"))
     }
+
+    @Test
+    fun addSaveItemUsesRequestedNumWhenFree() {
+        val fixture = setup()
+        val plan = fixture.repo.saveSavePlan("365天", 6679500, PLAN_TYPE_DAY365)!!
+        val item = fixture.repo.addSaveItem(plan.id, 100, num = 7)!!
+        assertEquals(7L, item.num)
+        assertEquals(7L, fixture.repo.saveItems(plan.id).single { it.id == item.id }.num)
+    }
+
+    @Test
+    fun addSaveItemFallsBackToNextNumWhenRequestedNumOccupied() {
+        val fixture = setup()
+        val plan = fixture.repo.saveSavePlan("365天", 6679500, PLAN_TYPE_DAY365)!!
+        val first = fixture.repo.addSaveItem(plan.id, 100, num = 3)!!
+        val second = fixture.repo.addSaveItem(plan.id, 200, num = 3)!!
+        assertEquals(3L, first.num)
+        // 3 已占用，nextSaveNum({3}) 取最小缺失正整数 1，空洞优先于末尾追加。
+        assertEquals(1L, second.num)
+        assertEquals(setOf(1L, 3L), fixture.repo.saveItems(plan.id).map { it.num }.toSet())
+    }
 }

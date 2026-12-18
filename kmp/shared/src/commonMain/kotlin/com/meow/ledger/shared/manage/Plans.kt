@@ -576,7 +576,10 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         enqueueSavePlanStatus(id, 0)
     }
 
-    /** 记一笔存入。传入两张不同账户时同步生成一笔转账账单；否则保持纯计划记录。 */
+    /**
+     * 记一笔存入。传入两张不同账户时同步生成一笔转账账单；否则保持纯计划记录。
+     * [num] 是打卡格号：>0 且未被占用时按它落库，否则回退到最小缺失号（空洞优先）。
+     */
     fun addSaveItem(
         planId: String,
         cents: Long,
@@ -584,10 +587,12 @@ class PlanRepository(private val db: MeowDatabase, private val sync: SyncEngine?
         fromAssetId: Long = 0L,
         toAssetId: Long = 0L,
         day: Long = 0L,
+        num: Long = 0L,
     ): Save_plan_item? {
         val plan = savePlan(planId) ?: return null
         val now = currentTimeMillis()
-        val next = nextSaveNum(saveItems(planId).map { it.num }.toSet())
+        val savedNums = saveItems(planId).map { it.num }.toSet()
+        val next = if (num > 0L && num !in savedNums) num else nextSaveNum(savedNums)
         val itemId = newId("si")
         val item = Save_plan_item(
             id = itemId,
