@@ -69,6 +69,7 @@ import com.meow.ledger.ui.auto.PendingPage
 import com.meow.ledger.ui.auto.RulesPage
 import com.meow.ledger.ui.bills.BillDetail
 import com.meow.ledger.ui.bills.BillEntry
+import com.meow.ledger.ui.bills.billCategoryTitle
 import com.meow.ledger.ui.home.BillsHome
 import com.meow.ledger.ui.home.Dock
 import com.meow.ledger.ui.home.NotebookBackdrop
@@ -378,7 +379,10 @@ private fun MainApp(
                 val tagRepo = remember { TagRepository(AppGraph.database) }
                 BillDetail(
                     bill = opened,
-                    categoryName = categories.firstOrNull { it.id == opened.member_cate_id }?.title ?: "未分类",
+                    categoryName = billCategoryTitle(
+                        opened.type,
+                        categories.firstOrNull { it.id == opened.member_cate_id }?.title ?: "未分类",
+                    ),
                     bookName = books.firstOrNull { it.first == opened.book_id }?.second ?: "默认账本",
                     assetName = assetRepo.one(opened.from_assets_id)?.name ?: "未指定",
                     tagNames = tagRepo.tagsOfBill(opened.client_id).map { it.name },

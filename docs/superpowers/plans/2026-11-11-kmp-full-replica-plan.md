@@ -235,5 +235,13 @@ ad_free: 不接入广告 SDK，不调用广告请求端点
 | 实现 | schema 10→11（`migrations/10.sqm`）；`fixed_bill` 补 `to_assets_id`/`currency`/`start_date`/`end_date`/`interest`/`interest_reckon_type`；`save()` 旧位置参数前缀不变、末尾追加 6 个默认参数；bill type 5 账户互转/9 信用还款双账户与保留分类 104/101；利息分、计入方与余额 5/9/15 成本、8/14 收益分支；起止窗口含当天，工作日只跳周末、周 1..7、月 1..31 收敛月末；生成账单幂等并带双账户/利息；payload 使用样本字段名、日期 `yyyy-MM-dd`、end=0 省略、利息分转元；旧 15 列备份兼容；分类只补缺失不覆盖用户自定义；UI 接通类型/双账户/日期/利息表单 |
 | 验证命令 | 从 `kmp/` 依次执行 `rtk java -cp gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain :checkAdDeps`、`:shared:jvmTest`、`:app:assembleDebug`；根目录 `rtk npm run build`、`rtk git diff --check` |
 | 验证输出 | `:checkAdDeps`：`广告依赖黑名单检查通过：32 个黑名单项未命中`、`BUILD SUCCESSFUL in 2s`；`:shared:jvmTest`：`BUILD SUCCESSFUL in 2s`（7 actionable tasks: 1 executed, 6 up-to-date；前一轮完整执行为 `BUILD SUCCESSFUL in 7s`）；`:app:assembleDebug`：`BUILD SUCCESSFUL in 34s`（85 actionable tasks: 15 executed, 70 up-to-date）；`npm run build`：`✓ built in 1.87s`；`git diff --check` 无输出、退出码 0 |
-| 中间失败（已修复） | `transferWithFeeCreditsTarget expected:<5000> but was:<4100>`、`transferWithFeeDeductsFromSource` 同类断言；根因为旧 type3 兼容数据忽略遗留利息；备份测试 `Unresolved reference 'jsonPrimitive'`、`Unresolved reference 'long'`、`Type inference failed ... T`、`Unresolved reference 'JsonPrimitive'`；日期对齐 `expected:<1794700800000> but was:<1794268800000>`；双账户测试 `expected:<199700> but was:<-600>` 等，均经测试与实现修正后全绿 |
+| 中间失败（已修复） | `transferWithFeeCreditsTarget expected:<5000> but was:<4100>`、`transferWithFeeDeductsFromSource` 同类断言；根因为修复初版把仍在使用的历史 type3 调拨手续费错误地忽略，现已恢复 reckon1 扣转出、reckon2 加转入并加入编辑回滚回归；备份测试 `Unresolved reference 'jsonPrimitive'`、`Unresolved reference 'long'`、`Type inference failed ... T`、`Unresolved reference 'JsonPrimitive'`；日期对齐 `expected:<1794700800000> but was:<1794268800000>`；双账户测试 `expected:<199700> but was:<-600>` 等，均经测试与实现修正后全绿 |
 | 结论 | 代码、迁移、测试、文档已同步，五条门禁全绿；未 commit/push；真机闹钟与开机恢复仍待人工复核 |
+
+### 2026-12-19 · R17 修复验收与文档同步
+
+| 项目 | 记录 |
+|---|---|
+| 修复 | 恢复历史 type3 调拨手续费余额方向；5/9 有息周期账保留用户预算选择、免息强制不计预算；周期账与账单详情/首页按 bill type 展示“账户互转/信用还款”，保存归一到分类 104/101；日期输入复用真实日历校验，失败提示保留草稿。 |
+| 验证 | 独立 acceptance：P1、P2-1、P2-2、P2-3 源码与定向测试 PASS；模拟器 `emulator-5554` 场景 1 类型标签/中性色 PASS。非法日期自由文本、预算锁定与利息控件在当前 APK 无对应输入控件，记为 NOT VERIFIED；未触碰真机，未写入周期账数据。 |
+| 状态 | 工作树修复文件待提交；分支 `master` 相对 `origin/master` ahead 3，提交后重试 `git push origin master`。 |

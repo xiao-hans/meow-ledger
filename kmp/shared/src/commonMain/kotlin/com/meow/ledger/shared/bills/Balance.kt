@@ -39,6 +39,11 @@ fun assetDeltas(bill: Bill): List<Pair<Long, Long>> {
 
     if (recognized && bill.interest != 0L) {
         when (bill.type) {
+            // 3 来自旧调拨 UI：手续费仍按转出口径 1 / 转入口径 2 兼容。
+            3L -> when (bill.interest_reckon_type) {
+                1L -> add(bill.from_assets_id, -bill.interest)
+                2L -> add(bill.to_assets_id, bill.interest)
+            }
             // 5/9/15：利息是成本。1 从转出账户另扣，2 从转入账户另扣。
             5L, 9L, 15L -> when (bill.interest_reckon_type) {
                 1L -> add(bill.from_assets_id, -bill.interest)
@@ -49,7 +54,7 @@ fun assetDeltas(bill: Bill): List<Pair<Long, Long>> {
                 1L -> add(bill.from_assets_id, bill.interest)
                 2L -> add(bill.to_assets_id, bill.interest)
             }
-            // 3 兼容旧账单：不叠加利息；1/2/10/11 与其它类型也忽略利息。
+            // 1/2/10/11 与其它类型忽略利息。
             else -> Unit
         }
     }

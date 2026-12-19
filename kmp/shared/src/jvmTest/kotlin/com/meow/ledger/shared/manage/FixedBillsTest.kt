@@ -225,6 +225,58 @@ class FixedBillsTest {
     }
 
     @Test
+    fun reservedCategoryForDualTypes() {
+        val repo = repo()
+        val transfer = repo.save(
+            "互转", 1000, billType = BILL_TYPE_MUTUAL_TRANSFER,
+            memberCateId = 1L, assetsId = 1L, toAssetsId = 2L,
+        )!!
+        assertEquals(104L, transfer.member_cate_id)
+        val repayment = repo.save(
+            "还款", 1000, billType = BILL_TYPE_CREDIT_REPAYMENT,
+            memberCateId = 1L, assetsId = 3L, toAssetsId = 4L,
+        )!!
+        assertEquals(101L, repayment.member_cate_id)
+    }
+
+    @Test
+    fun feeKeepsUserBudgetChoice() {
+        listOf(BILL_TYPE_MUTUAL_TRANSFER, BILL_TYPE_CREDIT_REPAYMENT).forEach { type ->
+            val repo = repo()
+            val freeIncluded = repo.save(
+                "免息计入预算", 1000, billType = type,
+                assetsId = 1L, toAssetsId = 2L, notInBudget = false,
+            )!!
+            assertEquals(1L, freeIncluded.not_in_budget)
+            val freeExcluded = repo.save(
+                "免息不计预算", 1000, billType = type,
+                assetsId = 1L, toAssetsId = 2L, notInBudget = true,
+            )!!
+            assertEquals(1L, freeExcluded.not_in_budget)
+            val feeIncluded = repo.save(
+                "有息计入预算", 1000, billType = type,
+                assetsId = 1L, toAssetsId = 2L, interest = 10L,
+                interestReckonType = INTEREST_FROM, notInBudget = false,
+            )!!
+            assertEquals(0L, feeIncluded.not_in_budget)
+            val feeExcluded = repo.save(
+                "有息不计预算", 1000, billType = type,
+                assetsId = 1L, toAssetsId = 2L, interest = 10L,
+                interestReckonType = INTEREST_FROM, notInBudget = true,
+            )!!
+            assertEquals(1L, feeExcluded.not_in_budget)
+        }
+    }
+
+    @Test
+    fun parseFixedBillDateRejectsImpossibleDates() {
+        listOf("2026-02-31", "2026-04-31", "2023-02-29", "2026-13-01", "").forEach {
+            assertEquals(null, parseFixedBillDate(it), it)
+        }
+        assertEquals(20240229L, parseFixedBillDate("2024-02-29"))
+    }
+
+    @Test
     fun interestValidationFollowsReckonTypeAndAmount() {
         val repo = repo()
         assertEquals(null, repo.save("负利息", 1000, billType = BILL_TYPE_MUTUAL_TRANSFER, assetsId = 1L, toAssetsId = 2L, interest = -1L))

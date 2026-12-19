@@ -63,6 +63,7 @@ class FixedBillsSyncTest {
         repo.save(
             "还款", 100000, billType = BILL_TYPE_CREDIT_REPAYMENT,
             assetsId = 3L, toAssetsId = 4L, interest = 250L, interestReckonType = 2L,
+            notInBudget = true,
             startDate = 20261105L, endDate = 20261205L,
         )
         val payload = pending(db).single().payload

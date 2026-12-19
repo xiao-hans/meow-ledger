@@ -10,6 +10,7 @@ import com.meow.ledger.shared.db.Bill
 import com.meow.ledger.shared.db.Bill_remind
 import com.meow.ledger.shared.db.Fixed_bill
 import com.meow.ledger.shared.db.MeowDatabase
+import com.meow.ledger.shared.auto.parseDayInput
 import com.meow.ledger.shared.network.SyncEngine
 import kotlin.random.Random
 import kotlinx.serialization.json.JsonObject
@@ -37,6 +38,9 @@ const val CATEGORY_MUTUAL_TRANSFER = 104L
 /** 利息计入方：1 从转出账户扣，2 向转入账户加。 */
 const val INTEREST_FROM = 1L
 const val INTEREST_TO = 2L
+
+/** 周期账日期输入：严格日历年按月校验，非法或空串返回 null。 */
+fun parseFixedBillDate(text: String): Long? = parseDayInput(text)
 
 /** 样本周期的可读标签，供 UI 列表与表单复用。 */
 fun fixedPeriodLabel(fixedType: Long, fixedDay: Long): String = when {
@@ -76,7 +80,7 @@ class FixedBillRepository(private val db: MeowDatabase, private val sync: SyncEn
         val old = if (id.isEmpty()) null else one(id) ?: return null
         val normalizedBillType = normalizeBillType(billType)
         val oldCategory = old?.takeIf { it.type == normalizedBillType }?.member_cate_id
-        val category = when {
+        val requestedCategory = when {
             memberCateId != null && memberCateId > 0L -> memberCateId
             oldCategory != null && oldCategory > 0L -> oldCategory
             else -> defaultCategoryOf(normalizedBillType)
@@ -96,9 +100,15 @@ class FixedBillRepository(private val db: MeowDatabase, private val sync: SyncEn
         if (normalizedBillType == BILL_TYPE_MUTUAL_TRANSFER || normalizedBillType == BILL_TYPE_CREDIT_REPAYMENT) {
             if (fromAssetsId == targetAssetsId || (fromAssetsId <= 0L && targetAssetsId <= 0L)) return null
         }
-        val normalizedNotInBudget = notInBudget || normalizedBillType == TYPE_INCOME ||
-            normalizedBillType == BILL_TYPE_MUTUAL_TRANSFER ||
+        val isDual = normalizedBillType == BILL_TYPE_MUTUAL_TRANSFER ||
             normalizedBillType == BILL_TYPE_CREDIT_REPAYMENT
+        val category = when {
+            normalizedBillType == BILL_TYPE_MUTUAL_TRANSFER -> CATEGORY_MUTUAL_TRANSFER
+            normalizedBillType == BILL_TYPE_CREDIT_REPAYMENT -> CATEGORY_CREDIT_REPAYMENT
+            else -> requestedCategory
+        }
+        val normalizedNotInBudget = notInBudget || normalizedBillType == TYPE_INCOME ||
+            (isDual && normalizedInterest == 0L)
         val row = Fixed_bill(
             id = old?.id ?: newId(),
             member_cate_id = category,

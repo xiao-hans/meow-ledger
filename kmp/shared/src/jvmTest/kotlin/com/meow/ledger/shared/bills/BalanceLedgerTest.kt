@@ -76,7 +76,7 @@ class BalanceLedgerTest {
         BillsRepository(d).saveWithBalance(
             bill("t1", TYPE_TRANSFER, 4000, from = 1, to = 2, interest = 100, reckon = 1),
         )
-        assertEquals(6000, balance(d, 1))
+        assertEquals(5900, balance(d, 1))
         assertEquals(4100, balance(d, 2))
     }
 
@@ -89,7 +89,7 @@ class BalanceLedgerTest {
             bill("t1", TYPE_TRANSFER, 4000, from = 1, to = 2, interest = 100, reckon = 2),
         )
         assertEquals(6000, balance(d, 1))
-        assertEquals(4100, balance(d, 2))
+        assertEquals(4200, balance(d, 2))
     }
 
     @Test
@@ -127,11 +127,15 @@ class BalanceLedgerTest {
     }
 
     @Test
-    fun legacyTypeThreeIgnoresInterest() {
+    fun typeThreeFeeEditReversesCleanly() {
         val d = db()
         d.assetQueries.upsert(asset(1, 10000))
         d.assetQueries.upsert(asset(2, 1000))
-        BillsRepository(d).saveWithBalance(bill("legacy", TYPE_TRANSFER, 4000, from = 1, to = 2, interest = 100, reckon = 1))
+        val repo = BillsRepository(d)
+        repo.saveWithBalance(bill("t1", TYPE_TRANSFER, 4000, from = 1, to = 2, interest = 100, reckon = 1))
+        assertEquals(5900, balance(d, 1))
+        assertEquals(5000, balance(d, 2))
+        repo.saveWithBalance(bill("t1", TYPE_TRANSFER, 4000, from = 1, to = 2, interest = 0, reckon = 0))
         assertEquals(6000, balance(d, 1))
         assertEquals(5000, balance(d, 2))
     }

@@ -38,10 +38,13 @@ import com.meow.ledger.shared.manage.FIXED_WEEKLY
 import com.meow.ledger.shared.manage.FixedBillRepository
 import com.meow.ledger.shared.manage.fixedPeriodLabel
 import com.meow.ledger.shared.manage.INTEREST_FROM
+import com.meow.ledger.shared.manage.parseFixedBillDate
 import com.meow.ledger.ui.AppGraph
 import com.meow.ledger.shared.manage.TagRepository
 import com.meow.ledger.ui.auto.ActionButton
 import com.meow.ledger.ui.auto.BackHeader
+import com.meow.ledger.ui.bills.billAmountSignOf
+import com.meow.ledger.ui.bills.billTypeTitle
 import com.meow.ledger.ui.theme.GlassChip
 import com.meow.ledger.ui.theme.LocalPalette
 
@@ -72,7 +75,7 @@ private val CYCLES = listOf(
     UI_MONTHLY to "每月",
 )
 
-private fun typeLabel(type: Long): String = BILL_TYPES.firstOrNull { it.first == type }?.second ?: "支出"
+private fun typeLabel(type: Long): String = billTypeTitle(type)
 
 /** 样本编码 → UI 选择器编码。 */
 private fun uiCycleOf(fixedType: Long, fixedDay: Long): Long = when {
@@ -132,7 +135,7 @@ private fun FixedList(repository: FixedBillRepository, onOpen: (String) -> Unit,
         GlassCard(onClick = { onOpen("fixed-edit:${bill.id}") }) {
             Text(bill.desc.ifBlank { "未命名" }, color = palette.textPrimary)
             Text(
-                "$cycle$dayText · ${typeLabel(bill.type)} ${centsToYuan(bill.money)} 元",
+                "$cycle$dayText · ${typeLabel(bill.type)} ${billAmountSignOf(bill.type)}${centsToYuan(bill.money)} 元",
                 color = palette.textSecondary,
                 modifier = Modifier.padding(top = 4.dp),
             )
@@ -167,6 +170,7 @@ private fun FixedForm(repository: FixedBillRepository, id: String, onBack: () ->
     val database = AppGraph.database
     val categories = remember(database, billType, bookId) { CatalogRepository(database).categories(billType, bookId) }
     val isDual = billType == BILL_TYPE_MUTUAL_TRANSFER || billType == BILL_TYPE_CREDIT_REPAYMENT
+    val dualNotInBudgetLocked = isDual && (interest.takeIf { it.isNotBlank() }?.let(::toCents) ?: 0L) == 0L
     val assets = remember(database) { AssetRepository(database).all() }
     val books = remember(database) { BookRepository(database).books() }
     val tags = remember(database, bookId) { TagRepository(database).list(bookId) }
@@ -184,25 +188,24 @@ private fun FixedForm(repository: FixedBillRepository, id: String, onBack: () ->
         BILL_TYPES.forEach { (type, label) ->
             ChoiceChip(label, billType == type) {
                 billType = type
-                val wanted = when (type) {
+                cateId = when (type) {
                     TYPE_INCOME, BILL_TYPE_CREDIT_REPAYMENT -> CATEGORY_CREDIT_REPAYMENT
                     BILL_TYPE_MUTUAL_TRANSFER -> CATEGORY_MUTUAL_TRANSFER
                     else -> 9L
                 }
-                if (cateId <= 0L || cateId == 9L || cateId == CATEGORY_CREDIT_REPAYMENT ||
-                    cateId == CATEGORY_MUTUAL_TRANSFER
-                ) cateId = wanted
             }
         }
     }
     Text("分类", color = palette.textSecondary, fontSize = 12.sp)
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        categories.forEach { cate ->
-            GlassChip(label = cate.title, selected = cate.id == cateId, onClick = { cateId = cate.id })
-        }
-        if (isDual && categories.none { it.id == cateId }) {
+        if (isDual) {
             val reservedTitle = if (billType == BILL_TYPE_MUTUAL_TRANSFER) "账户互转" else "信用还款"
-            GlassChip(label = reservedTitle, selected = true, onClick = {})
+            val reservedId = if (billType == BILL_TYPE_MUTUAL_TRANSFER) CATEGORY_MUTUAL_TRANSFER else CATEGORY_CREDIT_REPAYMENT
+            GlassChip(label = reservedTitle, selected = true, onClick = { cateId = reservedId })
+        } else {
+            categories.forEach { cate ->
+                GlassChip(label = cate.title, selected = cate.id == cateId, onClick = { cateId = cate.id })
+            }
         }
     }
     Text(if (billType == TYPE_INCOME) "转入账户" else if (isDual) "转出账户" else "账户", color = palette.textSecondary, fontSize = 12.sp)
@@ -245,11 +248,16 @@ private fun FixedForm(repository: FixedBillRepository, id: String, onBack: () ->
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Checkbox(
-            checked = notInBudget,
-            onCheckedChange = { notInBudget = it },
+            checked = if (dualNotInBudgetLocked) true else notInBudget,
+            enabled = !dualNotInBudgetLocked,
+            onCheckedChange = { if (!dualNotInBudgetLocked) notInBudget = it },
             colors = CheckboxDefaults.colors(checkedColor = palette.brand, uncheckedColor = palette.textSecondary),
         )
-        Text("不计入预算", color = palette.textPrimary, fontSize = 13.sp)
+        Text(
+            if (dualNotInBudgetLocked) "不计入预算（免息账户互转/还款固定不计）" else "不计入预算",
+            color = palette.textPrimary,
+            fontSize = 13.sp,
+        )
     }
     Text("定时记账", color = palette.textSecondary, fontSize = 12.sp)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -275,8 +283,8 @@ private fun FixedForm(repository: FixedBillRepository, id: String, onBack: () ->
         val amount = toCents(money)
         val dayNumber = day.toLongOrNull()
         val hourNumber = hour.toLongOrNull() ?: 9L
-        val start = ymdOfText(startDate)
-        val end = ymdOfText(endDate)
+        val start = parseFixedBillDate(startDate)
+        val end = parseFixedBillDate(endDate)
         val interestCents = interest.takeIf { it.isNotBlank() }?.let(::toCents)
         if (amount == null || amount <= 0) { onNotice("请填写大于 0 的金额"); return@ActionButton }
         if (needsDay && (dayNumber == null || dayNumber !in 1..dayMax)) { onNotice("日期要在 1 到 $dayMax 之间"); return@ActionButton }
@@ -300,7 +308,11 @@ private fun FixedForm(repository: FixedBillRepository, id: String, onBack: () ->
             startDate = start ?: 0L, endDate = end ?: 0L,
             interest = interestCents ?: 0L,
             interestReckonType = interestReckon,
-        ) ?: return@ActionButton
+        )
+        if (saved == null) {
+            onNotice("保存失败：请检查日期、账户与利息设置后重试")
+            return@ActionButton
+        }
         repository.remindersOf(saved.id).forEach { repository.deleteReminder(it.id) }
         if (remind) repository.saveReminder(desc.trim(), if (needsDay) dayNumber!! else 1L, hourNumber, saved.id)
         AppGraph.permissionHost?.rescheduleReminders()
@@ -322,14 +334,4 @@ private fun ymdText(day: Long): String {
     val month = day / 100 % 100
     val dom = day % 100
     return "$year-${month.toString().padStart(2, '0')}-${dom.toString().padStart(2, '0')}"
-}
-
-private fun ymdOfText(text: String): Long? {
-    val parts = text.split('-')
-    if (parts.size != 3) return null
-    val year = parts[0].toLongOrNull() ?: return null
-    val month = parts[1].toLongOrNull() ?: return null
-    val day = parts[2].toLongOrNull() ?: return null
-    if (year <= 0L || month !in 1..12 || day !in 1..31) return null
-    return year * 10_000 + month * 100 + day
 }

@@ -35,8 +35,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.meow.ledger.shared.bills.TYPE_EXPENSE
-import com.meow.ledger.shared.bills.TYPE_INCOME
-import com.meow.ledger.shared.bills.TYPE_TRANSFER
 import com.meow.ledger.shared.bills.netPaid
 import com.meow.ledger.shared.bills.refundedCents
 import com.meow.ledger.shared.bills.toCents
@@ -65,12 +63,6 @@ private val SOURCE = mapOf(
     9L to "消费分期",
     10L to "消费分期",
 )
-
-private fun typeName(type: Long) = when (type) {
-    TYPE_INCOME -> "收入"
-    TYPE_TRANSFER -> "转账"
-    else -> "支出"
-}
 
 /**
  * 账单详情：完整字段、退款清单、删除与编辑入口。
@@ -131,14 +123,14 @@ fun BillDetail(
                     .padding(18.dp),
             ) {
                 Text(
-                    "${typeName(bill.type)} · $categoryName",
+                    "${billTypeTitle(bill.type)} · ${billCategoryTitle(bill.type, categoryName)}",
                     color = palette.textSecondary,
                     fontSize = 12.sp,
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     signedMoney(bill.type, bill.money),
-                    color = palette.textPrimary,
+                    color = if (billAmountIsNeutral(bill.type)) palette.textSecondary else palette.textPrimary,
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
                 )
@@ -471,7 +463,7 @@ private fun ActionButton(
 }
 
 private fun signedMoney(type: Long, cents: Long): String {
-    val sign = if (type == TYPE_INCOME) "+" else "-"
+    val sign = billAmountSignOf(type)
     return "$sign¥ ${formatYuan(cents)}"
 }
 

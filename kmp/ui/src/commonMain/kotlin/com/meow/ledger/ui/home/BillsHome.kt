@@ -48,6 +48,9 @@ import com.meow.ledger.shared.bills.netPaid
 import com.meow.ledger.shared.bills.TYPE_EXPENSE
 import com.meow.ledger.shared.bills.TYPE_INCOME
 import com.meow.ledger.shared.bills.TYPE_TRANSFER
+import com.meow.ledger.ui.bills.billAmountIsNeutral
+import com.meow.ledger.ui.bills.billAmountSignOf
+import com.meow.ledger.ui.bills.billTypeGlyphOf
 import com.meow.ledger.shared.db.Bill
 import com.meow.ledger.ui.theme.AppTypography
 import com.meow.ledger.ui.theme.GlassChip
@@ -363,14 +366,10 @@ private fun DaySection(group: DayGroup, onOpen: (String) -> Unit) {
 @Composable
 private fun BillRow(bill: Bill, refunded: Long, onOpen: (String) -> Unit) {
     val palette = LocalPalette.current
-    val sign = when (bill.type) {
-        TYPE_INCOME -> "+"
-        TYPE_TRANSFER -> ""
-        else -> "-"
-    }
-    val color = when (bill.type) {
-        TYPE_INCOME -> palette.brand
-        TYPE_TRANSFER -> palette.textSecondary
+    val sign = billAmountSignOf(bill.type)
+    val color = when {
+        bill.type == TYPE_INCOME -> palette.brand
+        billAmountIsNeutral(bill.type) -> palette.textSecondary
         else -> palette.danger
     }
     Row(
@@ -381,7 +380,7 @@ private fun BillRow(bill: Bill, refunded: Long, onOpen: (String) -> Unit) {
             Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(palette.searchBg),
             contentAlignment = Alignment.Center,
         ) {
-            Text(typeGlyph(bill.type), color = palette.textPrimary, style = AppTypography.bodyMedium)
+            Text(billTypeGlyphOf(bill.type), color = palette.textPrimary, style = AppTypography.bodyMedium)
         }
         Spacer(Modifier.width(12.dp))
         Text(
@@ -392,12 +391,6 @@ private fun BillRow(bill: Bill, refunded: Long, onOpen: (String) -> Unit) {
         )
         Text("$sign${formatYuan(netPaid(bill.money, refunded))}", color = color, style = AppTypography.bodyMedium.semiBold())
     }
-}
-
-private fun typeGlyph(type: Long) = when (type) {
-    TYPE_INCOME -> "收"
-    TYPE_TRANSFER -> "转"
-    else -> "支"
 }
 
 /** 分转元，保留两位小数，不用 double 累加。 */
