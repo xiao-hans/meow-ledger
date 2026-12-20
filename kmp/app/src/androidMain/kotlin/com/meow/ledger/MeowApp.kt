@@ -13,8 +13,13 @@ import com.meow.ledger.shared.network.SettingsBaseUrlProvider
 import com.meow.ledger.shared.network.SyncEngine
 import com.meow.ledger.shared.network.SyncScheduler
 import com.meow.ledger.shared.network.remoteSyncEnabled
+import com.meow.ledger.shared.network.refreshViewerIdentity
 import com.meow.ledger.shared.network.serverToken
 import com.meow.ledger.ui.AppGraph
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 /** 设备号持久化键；只在首次启动时生成一次，卸载重装才会变。 */
@@ -22,6 +27,8 @@ private const val PREFS_NAME = "meow_network"
 private const val KEY_DEVICE_ID = "device_id"
 
 class MeowApp : Application() {
+    private val processScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         val driver = AndroidSqliteDriver(MeowDatabase.Schema, this, "meow_ledger.db")
@@ -51,6 +58,7 @@ class MeowApp : Application() {
         )
         AppGraph.sync = sync
         sync.flushOnStart()
+        processScope.launch { refreshViewerIdentity(database, api) }
 
         // 文件桥与采集桥都需要进程级上下文。
         com.meow.ledger.ui.AndroidHost.appContext = this

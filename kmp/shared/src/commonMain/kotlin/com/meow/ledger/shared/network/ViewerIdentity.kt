@@ -42,14 +42,23 @@ fun resolveViewerIdentity(
 }
 
 /** Invalid, unresolved, or unauthenticated identities never overwrite the saved viewer id. */
-fun persistViewerIdentity(db: MeowDatabase, identity: ViewerIdentity?): Boolean {
+fun persistViewerIdentity(
+    db: MeowDatabase,
+    identity: ViewerIdentity?,
+    expectedAuthToken: String? = null,
+): Boolean {
     if (identity == null || identity.memberId <= 0 || identity.source != ViewerIdentitySource.MEMBER_INFO) {
         return false
     }
-    val settings = SettingsStore(db)
-    if (settings.text(KEY_AUTH_TOKEN).isBlank()) return false
-    settings.setText(KEY_VIEWER_MEMBER_ID, identity.memberId.toString())
-    return true
+    return db.transactionWithResult {
+        val settings = SettingsStore(db)
+        val currentToken = settings.text(KEY_AUTH_TOKEN).trim()
+        if (currentToken.isBlank() || (expectedAuthToken != null && currentToken != expectedAuthToken.trim())) {
+            return@transactionWithResult false
+        }
+        settings.setText(KEY_VIEWER_MEMBER_ID, identity.memberId.toString())
+        true
+    }
 }
 
 fun savedViewerMemberId(db: MeowDatabase): Long? =
